@@ -71,7 +71,7 @@ function page(title, body) {
 <style>
 body{font-family:${FONT};margin:0;background:#f6f7f5;color:#222;font-size:17px}
 main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
-h1{font-size:24px;margin:8px 0 4px} h2{font-size:20px;margin:28px 0 10px} .sub{color:#666;margin:0 0 16px;font-size:14px}
+h1{font-size:24px;margin:8px 0 4px} h2{font-size:20px;margin:0} .sub{color:#666;margin:0 0 16px;font-size:14px}
 .card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 label{display:block;font-weight:700;margin:14px 0 6px} .hint{font-weight:400;color:#888;font-size:14px}
 input,select{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px;background:#fff}
@@ -81,6 +81,18 @@ button.full{width:100%;margin-top:20px} .btn.gray,button.gray{background:#e9ecea
 ul.list{list-style:none;padding:0;margin:0} ul.list li{background:#fff;border-radius:12px;padding:12px 14px;margin:8px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .meta{flex:1;min-width:200px} .meta b{display:block} .meta small{color:#777} .tag{font-size:12px;background:#fff4d6;color:#8a5a00;border-radius:6px;padding:2px 6px;margin-left:6px}
 .top{display:flex;justify-content:space-between;align-items:center}
+details.mod{background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin:16px 0;overflow:hidden}
+details.mod>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;user-select:none}
+details.mod>summary::-webkit-details-marker{display:none}
+details.mod>summary .mod-title{font-size:18px;font-weight:700}
+details.mod>summary .mod-hint{color:#888;font-size:13px;font-weight:400}
+details.mod>summary::after{content:"▾";color:#888;font-size:14px;transition:transform .15s ease}
+details.mod[open]>summary::after{transform:rotate(-180deg)}
+details.mod .mod-body{padding:0 16px 16px;border-top:1px solid #eef0ee}
+details.mod .mod-body>.card{box-shadow:none;padding:12px 0 0;border-radius:0}
+.nav-mods{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.nav-mods a{font-size:13px;color:#05683a;text-decoration:none;background:#e7f8ee;padding:6px 10px;border-radius:999px}
+textarea.plain{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px}
 </style></head><body><main>${body}</main></body></html>`;
 }
 function loginPage(error) {
@@ -110,39 +122,19 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
   const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
 <button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
   const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
-  return page("簽到管理", `<div class="top"><div><h1>簽到管理</h1><p class="sub">中華益師益友協會</p></div>
+  return page("簽到管理", `<div class="top"><div><h1>管理後台</h1><p class="sub">中華益師益友協會</p></div>
 <form method="post" action="/admin/logout"><button class="gray" type="submit">登出</button></form></div>
-<h2>群組抬槓客服</h2>
-<div class="card" id="banter-card">
-<p class="sub" style="margin:0 0 12px">一鍵關閉、時段（台北時間）、白名單群。聊天模式：群內 @我＋「你說說看」開 15 分鐘。N2 主動開聊本輪不做。</p>
-<label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
-<p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
-<p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
-<label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
-<ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
-<label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
-<textarea id="allowGroupIds" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px">${allowText}</textarea>
-<label for="allowedReferenceUrls">允許參考的網站（https，一行一個；空白＝禁止引用外部網頁）</label>
-<textarea id="allowedReferenceUrls" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px" placeholder="https://example.org/about">${refUrlText}</textarea>
-<label>時段（多段）</label>
-<div id="windows"></div>
-<script type="application/json" id="windows-init">${windowsJson}</script>
-<button type="button" class="gray" id="add-window">＋新增時段</button>
-<button type="button" class="full" id="banter-save">儲存抬槓設定</button>
-<div id="banter-msg"></div>
-</div>
-<h2>協會知識庫（FAQ／事實）</h2>
-<div class="card" id="faq-card">
-<p class="sub" style="margin:0 0 12px">抬槓前會依關鍵字／問題命中注入標準答。類別＋啟用可篩。最多 200 條。不知就說不知；只准用 FAQ 與上方允許網址。</p>
-<script type="application/json" id="faq-init">${faqJson}</script>
-<div id="faq-list"></div>
-<button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
-<button type="button" class="full" id="faq-save">儲存知識庫</button>
-<div id="faq-msg"></div>
-</div>
-<h2>未知問題（近 7 天）</h2>
-<ul class="list" id="unknown-list">${unknownRows}</ul>
-<h2>新增活動</h2>
+<nav class="nav-mods" aria-label="模組快速跳轉">
+<a href="#mod-checkin">簽到／活動</a>
+<a href="#mod-banter">群組抬槓</a>
+<a href="#mod-faq">知識庫 FAQ</a>
+<a href="#mod-refurls">允許參考網站</a>
+<a href="#mod-tools">未知問題／工具</a>
+</nav>
+
+<details class="mod" id="mod-checkin" open>
+<summary><span><span class="mod-title">簽到／活動</span><br><span class="mod-hint">新增場次、QR、活動列表</span></span></summary>
+<div class="mod-body">
 <form class="card" id="f">
 <label for="name">活動名稱</label><input id="name" maxlength="40" required placeholder="例如：三月讀書會">
 <label for="date">日期</label><input id="date" type="date" required value="${esc(today)}">
@@ -158,14 +150,74 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
 <button class="full" id="b" type="submit">產生簽到 QR</button>
 <div id="m"></div>
 </form>
-<h2>即將舉行（${upcoming.length}）</h2><ul class="list">${upcoming.map(row).join("") || "<li>沒有</li>"}</ul>
-<h2>已結束（${past.length}）</h2><ul class="list">${past.slice().reverse().map(row).join("") || "<li>沒有</li>"}</ul>
-<h2>圖文選單</h2>
-<div class="card">
+<h2 style="margin:20px 0 8px;font-size:17px">即將舉行（${upcoming.length}）</h2>
+<ul class="list">${upcoming.map(row).join("") || "<li>沒有</li>"}</ul>
+<h2 style="margin:20px 0 8px;font-size:17px">已結束（${past.length}）</h2>
+<ul class="list">${past.slice().reverse().map(row).join("") || "<li>沒有</li>"}</ul>
+</div>
+</details>
+
+<details class="mod" id="mod-banter" open>
+<summary><span><span class="mod-title">群組抬槓</span><br><span class="mod-hint">一鍵關閉、groupId 白名單、時段、用量</span></span></summary>
+<div class="mod-body">
+<div class="card" id="banter-card">
+<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「你說說看」開 15 分鐘。N2 主動開聊本輪不做。時段為台北時間。</p>
+<label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
+<p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
+<p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
+<label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
+<ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
+<label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
+<textarea id="allowGroupIds" class="plain" rows="3">${allowText}</textarea>
+<label>時段（多段）</label>
+<div id="windows"></div>
+<script type="application/json" id="windows-init">${windowsJson}</script>
+<button type="button" class="gray" id="add-window">＋新增時段</button>
+<button type="button" class="full" id="banter-save">儲存抬槓設定</button>
+<div id="banter-msg"></div>
+</div>
+</div>
+</details>
+
+<details class="mod" id="mod-faq" open>
+<summary><span><span class="mod-title">協會知識庫 FAQ</span><br><span class="mod-hint">關鍵字／問題、標準答、類別、啟用</span></span></summary>
+<div class="mod-body">
+<div class="card" id="faq-card">
+<p class="sub" style="margin:0 0 12px">抬槓前依關鍵字／問題命中注入標準答。最多 200 條。不知就說不知；只准用 FAQ 與「允許參考網站」。</p>
+<script type="application/json" id="faq-init">${faqJson}</script>
+<div id="faq-list"></div>
+<button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
+<button type="button" class="full" id="faq-save">儲存知識庫</button>
+<div id="faq-msg"></div>
+</div>
+</div>
+</details>
+
+<details class="mod" id="mod-refurls" open>
+<summary><span><span class="mod-title">允許參考網站</span><br><span class="mod-hint">https 白名單；空白＝禁止引用外部網頁</span></span></summary>
+<div class="mod-body">
+<div class="card" id="refurl-card">
+<p class="sub" style="margin:0 0 12px">與群組 groupId 白名單不同：這裡只管「能不能參考網頁」。一行一個 https。</p>
+<label for="allowedReferenceUrls">允許參考的網站</label>
+<textarea id="allowedReferenceUrls" class="plain" rows="4" placeholder="https://example.org/about">${refUrlText}</textarea>
+<button type="button" class="full" id="refurl-save">儲存允許參考網站</button>
+<div id="refurl-msg"></div>
+</div>
+</div>
+</details>
+
+<details class="mod" id="mod-tools" open>
+<summary><span><span class="mod-title">未知問題／其他工具</span><br><span class="mod-hint">近 7 天未知問題、圖文選單</span></span></summary>
+<div class="mod-body">
+<h2 style="margin:12px 0 8px;font-size:17px">未知問題（近 7 天）</h2>
+<ul class="list" id="unknown-list">${unknownRows}</ul>
+<div class="card" style="margin-top:16px">
 <p class="sub" style="margin:0 0 12px">把一對一聊天室下方的選單設成四格：近期活動、最近課程、我的點數、入會。按下去就會以使用者身分送出該指令。</p>
 <button type="button" id="richmenu-btn" class="gray">設定為預設選單</button>
 <div id="richmenu-msg"></div>
 </div>
+</div>
+</details>
 <script>
 const m = document.getElementById('m');
 const DOW = ['日','一','二','三','四','五','六'];
@@ -194,15 +246,27 @@ document.getElementById('banter-save').onclick = async () => {
     end: row.querySelector('[data-k=end]').value,
   }));
   const allowGroupIds = document.getElementById('allowGroupIds').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
-  const allowedReferenceUrls = document.getElementById('allowedReferenceUrls').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
   try {
     const res = await fetch('/admin/api/banter', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds, allowedReferenceUrls })
+      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds })
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '儲存失敗');
     box.className = 'msg ok'; box.textContent = '已儲存抬槓設定。';
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+document.getElementById('refurl-save').onclick = async () => {
+  const box = document.getElementById('refurl-msg');
+  const allowedReferenceUrls = document.getElementById('allowedReferenceUrls').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+  try {
+    const res = await fetch('/admin/api/banter', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowedReferenceUrls })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '儲存失敗');
+    box.className = 'msg ok'; box.textContent = '已儲存允許參考網站（' + (r.config?.allowedReferenceUrls?.length || 0) + ' 筆）。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 const faqBox = document.getElementById('faq-list');
@@ -395,28 +459,29 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     }
     if (path === "/admin/api/banter") {
       const prev = await loadBanterConfig(env);
-      const windows = (Array.isArray(body.windows) ? body.windows : [])
-        .map(normalizeWindow)
-        .filter(Boolean);
-      if ((body.windows || []).length && !windows.length) {
-        return json({ error: "時段格式不對（需週幾＋開始＜結束）" }, 400);
-      }
-      const allowGroupIds = (Array.isArray(body.allowGroupIds) ? body.allowGroupIds : [])
-        .map((s) => String(s).trim())
-        .filter(Boolean)
-        .slice(0, 50);
-      const allowedReferenceUrls = normalizeReferenceUrls(
-        Array.isArray(body.allowedReferenceUrls) ? body.allowedReferenceUrls : prev.allowedReferenceUrls || [],
-      );
-      const saved = await saveBanterConfig(env, {
+      const next = {
         ...prev,
-        killSwitch: Boolean(body.killSwitch),
-        windows,
-        allowGroupIds,
-        allowedReferenceUrls,
         // N2 保持關閉
         proactiveBanterEnabled: false,
-      });
+      };
+      if ("killSwitch" in body) next.killSwitch = Boolean(body.killSwitch);
+      if (Array.isArray(body.windows)) {
+        const windows = body.windows.map(normalizeWindow).filter(Boolean);
+        if (body.windows.length && !windows.length) {
+          return json({ error: "時段格式不對（需週幾＋開始＜結束）" }, 400);
+        }
+        next.windows = windows;
+      }
+      if (Array.isArray(body.allowGroupIds)) {
+        next.allowGroupIds = body.allowGroupIds
+          .map((s) => String(s).trim())
+          .filter(Boolean)
+          .slice(0, 50);
+      }
+      if (Array.isArray(body.allowedReferenceUrls)) {
+        next.allowedReferenceUrls = normalizeReferenceUrls(body.allowedReferenceUrls);
+      }
+      const saved = await saveBanterConfig(env, next);
       return json({ ok: true, config: saved });
     }
     if (path === "/admin/api/banter/faq") {
