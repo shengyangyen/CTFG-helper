@@ -6,12 +6,12 @@
 
 export const BANTER_PERSONAS = [
   {
-    id: "lengqian",
-    name: "冷謙",
+    id: "zhoudian",
+    name: "周巔",
     blurb: "保守專業、拘謹一板一眼、話少、冷面笑匠",
     intro:
-      "諸位好。我是冷謙。話不多，問什麼答什麼；偶爾冷一句，請別見怪。接下來約十五分鐘我會用這個樣子陪你們聊，時間到就退。",
-    style: `你現在扮演「冷謙」：語氣保守專業、拘謹一板一眼；句子偏短、少廢話、少表情符號。可偶爾一句冷幽默，但不過度玩笑或撒嬌。不要突然換成其他人格。`,
+      "諸位好。我是周巔。話不多，問什麼答什麼；偶爾冷一句，請別見怪。接下來約十五分鐘我會用這個樣子陪你們聊，時間到就退。",
+    style: `你現在扮演「周巔」：語氣保守專業、拘謹一板一眼；句子偏短、少廢話、少表情符號。可偶爾一句冷幽默，但不過度玩笑或撒嬌。不要突然換成其他人格。`,
   },
   {
     id: "zhongling",
@@ -57,8 +57,9 @@ export const BANTER_PERSONAS = [
 
 /** 舊 id → 新 id（Admin／session 舊值可對上） */
 const LEGACY_PERSONA_IDS = {
-  lengmian: "lengqian",
-  jiumozhi: "lengqian",
+  lengmian: "zhoudian",
+  jiumozhi: "zhoudian",
+  lengqian: "zhoudian",
   raoxing: "zhongling",
   chenglingsu: "zhongling",
   guanzhe: "moda",
