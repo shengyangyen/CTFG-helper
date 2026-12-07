@@ -238,7 +238,7 @@ export async function buildKnowledgeContext(env, question, { fetchPages = true }
       formatReferenceUrlList(allowUrls),
       snippets.length ? `\n【白名單頁面摘錄】\n${formatSnippetContext(snippets)}` : "",
       "",
-      "規則：只准使用以上 FAQ、白名單來源與公開活動摘要；不知就說不知並請找幹部。只輸出純文字。",
+      "規則：只准使用以上 FAQ、白名單來源與公開活動摘要；可依課名適度做行銷推測但須標明「細節以當場公告為準」；禁止捏造金額／個資／未列白名單網址。不知就說不知並請找幹部。只輸出純文字。",
     ]
       .filter(Boolean)
       .join("\n"),

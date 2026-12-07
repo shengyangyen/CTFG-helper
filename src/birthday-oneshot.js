@@ -76,10 +76,12 @@ export function birthdayImageUrl(env) {
 
 export function birthdayBlessingText(names = BIRTHDAY_NAMES) {
   const list = names.join("、");
-  return `🎂 生日快樂！
+  return `🎂 生日快樂
 
-今天特別祝福 ${list} 生日快樂～
-願新的一歲身體健康、事事順心，在益師益友繼續發光發熱。
+親愛的 ${list}：
+
+今天想代表中華益師益友協會，誠心祝福你們生日快樂。
+謝謝你們一路以來的付出與陪伴；願新的一歲身心安好、所願漸漸成真，也願益師這條路上，我們繼續彼此溫暖、一起向前。
 
 中華益師益友協會 敬上`;
 }
@@ -183,6 +185,13 @@ export async function runBirthdayOneshot(env, opts = {}) {
   }
 }
 
+function birthdayAssetContentType(buf) {
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (u8.length >= 3 && u8[0] === 0xff && u8[1] === 0xd8 && u8[2] === 0xff) return "image/jpeg";
+  if (u8.length >= 8 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4e && u8[3] === 0x47) return "image/png";
+  return "image/png";
+}
+
 export async function serveBirthdayAsset(env) {
   if (!env?.SESSIONS_KV) return null;
   const buf = await env.SESSIONS_KV.get(BIRTHDAY_ASSET_KV_KEY, { type: "arrayBuffer" });
@@ -190,7 +199,7 @@ export async function serveBirthdayAsset(env) {
   return new Response(buf, {
     status: 200,
     headers: {
-      "Content-Type": "image/png",
+      "Content-Type": birthdayAssetContentType(buf),
       "Cache-Control": "public, max-age=86400",
     },
   });
