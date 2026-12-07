@@ -275,3 +275,45 @@ export async function resolveChatMode(env, groupId, now = new Date()) {
   }
   return { active: false, expired: true, state };
 }
+
+const RECENT_GROUP_TTL_SEC = 7 * 24 * 3600;
+const RECENT_GROUP_PREFIX = "banter:last-group:";
+
+/** 只存 groupId（不含 userId／訊息內容），供白名單設定用。 */
+export async function rememberGroupId(env, groupId, now = new Date()) {
+  if (!env?.SESSIONS_KV || !groupId) return;
+  const id = String(groupId);
+  // 拒絕明顯不像 LINE group/room id 的值
+  if (!/^[CRU][0-9a-f]{32}$/i.test(id) && !/^[A-Za-z0-9_-]{10,64}$/.test(id)) return;
+  const at = now.toISOString();
+  const key = `${RECENT_GROUP_PREFIX}${now.getTime()}-${id.slice(-6)}`;
+  await env.SESSIONS_KV.put(key, JSON.stringify({ groupId: id, at }), {
+    expirationTtl: RECENT_GROUP_TTL_SEC,
+  });
+  // 也打一行 log（Observability）；勿含個資
+  console.log(`groupId ${id}`);
+}
+
+export async function listRecentGroupIds(env, limit = 20) {
+  if (!env?.SESSIONS_KV) return [];
+  const list = await env.SESSIONS_KV.list({ prefix: RECENT_GROUP_PREFIX, limit: 100 });
+  const raw = [];
+  for (const k of list.keys || []) {
+    try {
+      const v = await env.SESSIONS_KV.get(k.name, { type: "json" });
+      if (v?.groupId) raw.push({ groupId: String(v.groupId), at: v.at || null });
+    } catch {
+      /* skip */
+    }
+  }
+  raw.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  const items = [];
+  const seen = new Set();
+  for (const row of raw) {
+    if (seen.has(row.groupId)) continue;
+    seen.add(row.groupId);
+    items.push(row);
+    if (items.length >= limit) break;
+  }
+  return items;
+}

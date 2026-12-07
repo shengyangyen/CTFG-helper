@@ -2,6 +2,7 @@ import {
   MONTHLY_BUDGET_TWD,
   deleteUnknownQuestion,
   formatWindows,
+  listRecentGroupIds,
   listUnknownQuestions,
   loadBanterConfig,
   loadUsage,
@@ -94,10 +95,12 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
   const cfg = banter?.config || {};
   const usage = banter?.usage || {};
   const unknowns = banter?.unknowns || [];
+  const recentGroups = banter?.recentGroups || [];
   const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
   const allowText = esc((cfg.allowGroupIds || []).join("\n"));
   const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
 <button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
+  const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
   return page("簽到管理", `<div class="top"><div><h1>簽到管理</h1><p class="sub">中華益師益友協會</p></div>
 <form method="post" action="/admin/logout"><button class="gray" type="submit">登出</button></form></div>
 <h2>群組抬槓客服</h2>
@@ -106,6 +109,8 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
 <label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
 <p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
 <p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
+<label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
+<ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
 <label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
 <textarea id="allowGroupIds" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px">${allowText}</textarea>
 <label>時段（多段）</label>
@@ -294,7 +299,8 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     const config = await loadBanterConfig(env);
     const usage = await loadUsage(env, taipeiParts(now).ym);
     const unknowns = await listUnknownQuestions(env, 50);
-    return html(dashboard(await loadSessions(env), today, { config, usage, unknowns }));
+    const recentGroups = await listRecentGroupIds(env, 20);
+    return html(dashboard(await loadSessions(env), today, { config, usage, unknowns, recentGroups }));
   }
   if (path === "/admin/print" && request.method === "GET") {
     const s = await findSession(env, url.searchParams.get("id"));

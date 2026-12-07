@@ -2,6 +2,7 @@ import { buildBanterReply } from "./banter.js";
 import {
   clearChatMode,
   markChatFarewellSent,
+  rememberGroupId,
   resolveChatMode,
   startChatMode,
 } from "./banter-store.js";
@@ -91,6 +92,11 @@ export async function buildReply(event, env, now = new Date()) {
   const src = event.source || {};
   const inGroup = src.type === "group" || src.type === "room";
   const groupId = inGroup ? (src.groupId || src.roomId || null) : null;
+
+  if (inGroup && groupId) {
+    // 不 await 失敗阻擋主流程；錯誤只打 log
+    rememberGroupId(env, groupId, now).catch((e) => console.error("記住 groupId 失敗", e.message));
+  }
 
   if (event.type === "join" || event.type === "memberJoined") {
     return env.GROUP_JOIN_GREETING === "false" ? null : [privacyNoticeMessage()];
