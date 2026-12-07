@@ -15,7 +15,7 @@ describe("banter personas", () => {
     assert.equal(listBanterPersonas().length, 6);
     assert.deepEqual(
       BANTER_PERSONAS.map((p) => p.name),
-      ["周巔", "鍾靈", "莫大", "茅十八", "阿碧", "包不同"],
+      ["周顛", "鍾靈", "莫大", "茅十八", "阿碧", "包不同"],
     );
     assert.deepEqual(
       BANTER_PERSONAS.map((p) => p.id),
@@ -24,9 +24,9 @@ describe("banter personas", () => {
   });
 
   it("resolves current + legacy ids", () => {
-    assert.equal(getPersonaById("zhoudian")?.name, "周巔");
-    assert.equal(getPersonaById("lengqian")?.name, "周巔");
-    assert.equal(getPersonaById("jiumozhi")?.name, "周巔");
+    assert.equal(getPersonaById("zhoudian")?.name, "周顛");
+    assert.equal(getPersonaById("lengqian")?.name, "周顛");
+    assert.equal(getPersonaById("jiumozhi")?.name, "周顛");
     assert.equal(getPersonaById("moda")?.name, "莫大");
     assert.equal(getPersonaById("yuchadaozhang")?.name, "莫大");
     assert.equal(getPersonaById("miejue")?.name, "包不同");
