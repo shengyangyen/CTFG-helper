@@ -33,6 +33,49 @@ const enc2 = new TextEncoder();
 const FONT = `"Microsoft JhengHei","微軟正黑體","Noto Sans TC","PingFang TC",sans-serif`;
 const ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/**
+ * Admin 模組目錄。之後可在 env／KV 掛 per-page 密碼（authEnvKey），
+ * 由 requireModuleAccess 擴充，不必改路由結構。
+ */
+export const ADMIN_MODULES = [
+  {
+    id: "checkin",
+    path: "/admin/checkin",
+    title: "簽到／活動",
+    hint: "新增場次、QR、活動列表",
+    authEnvKey: "ADMIN_PAGE_CHECKIN_PASSWORD",
+  },
+  {
+    id: "banter",
+    path: "/admin/banter",
+    title: "群組抬槓",
+    hint: "一鍵關閉、groupId 白名單、時段、用量",
+    authEnvKey: "ADMIN_PAGE_BANTER_PASSWORD",
+  },
+  {
+    id: "faq",
+    path: "/admin/faq",
+    title: "協會知識庫 FAQ",
+    hint: "關鍵字／問題、標準答、類別、啟用",
+    authEnvKey: "ADMIN_PAGE_FAQ_PASSWORD",
+  },
+  {
+    id: "references",
+    path: "/admin/references",
+    title: "允許參考網站",
+    hint: "https 白名單；空白＝禁止引用外部網頁",
+    authEnvKey: "ADMIN_PAGE_REFERENCES_PASSWORD",
+  },
+  {
+    id: "unknown",
+    path: "/admin/unknown",
+    title: "未知問題／工具",
+    hint: "近 7 天未知問題、圖文選單",
+    authEnvKey: "ADMIN_PAGE_UNKNOWN_PASSWORD",
+  },
+];
+
 async function hmacHex(key, msg) {
   const k = await crypto.subtle.importKey("raw", enc2.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", k, enc2.encode(msg));
@@ -59,19 +102,35 @@ function sameOrigin(request) {
   const origin = request.headers.get("origin");
   return !origin || origin === new URL(request.url).origin;
 }
+
+/**
+ * 全域登入＋預留 per-page 密碼掛點。
+ * 目前：有 ADMIN_PASSWORD cookie 即通過。
+ * 之後：若 env[module.authEnvKey] 有值，可再驗 `tg_admin_page_<id>` cookie。
+ */
+async function requireModuleAccess(request, env, moduleId, now = Date.now()) {
+  const mod = ADMIN_MODULES.find((m) => m.id === moduleId) || null;
+  if (!(await isLoggedIn(request, env, now))) {
+    return { ok: false, module: mod, reason: "login" };
+  }
+  // TODO(per-page-auth): if (mod?.authEnvKey && env[mod.authEnvKey]) verify page cookie
+  return { ok: true, module: mod };
+}
+
 const html = (body, status = 200, headers = {}) => new Response(body, {
   status,
-  headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", ...headers }
+  headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", ...headers },
 });
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 const redirect = (to, headers = {}) => new Response(null, { status: 303, headers: { Location: to, ...headers } });
+
 function page(title, body) {
   return `<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <title>${esc(title)}｜中華益師益友協會</title>
 <style>
 body{font-family:${FONT};margin:0;background:#f6f7f5;color:#222;font-size:17px}
 main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
-h1{font-size:24px;margin:8px 0 4px} h2{font-size:20px;margin:0} .sub{color:#666;margin:0 0 16px;font-size:14px}
+h1{font-size:24px;margin:8px 0 4px} h2{font-size:18px;margin:20px 0 8px} .sub{color:#666;margin:0 0 16px;font-size:14px}
 .card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 label{display:block;font-weight:700;margin:14px 0 6px} .hint{font-weight:400;color:#888;font-size:14px}
 input,select{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px;background:#fff}
@@ -80,61 +139,62 @@ button.full{width:100%;margin-top:20px} .btn.gray,button.gray{background:#e9ecea
 .msg{margin-top:12px;padding:12px;border-radius:10px;white-space:pre-line} .err{background:#fdecec;color:#a11} .ok{background:#e7f8ee;color:#05683a}
 ul.list{list-style:none;padding:0;margin:0} ul.list li{background:#fff;border-radius:12px;padding:12px 14px;margin:8px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .meta{flex:1;min-width:200px} .meta b{display:block} .meta small{color:#777} .tag{font-size:12px;background:#fff4d6;color:#8a5a00;border-radius:6px;padding:2px 6px;margin-left:6px}
-.top{display:flex;justify-content:space-between;align-items:center}
-details.mod{background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin:16px 0;overflow:hidden}
-details.mod>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;user-select:none}
-details.mod>summary::-webkit-details-marker{display:none}
-details.mod>summary .mod-title{font-size:18px;font-weight:700}
-details.mod>summary .mod-hint{color:#888;font-size:13px;font-weight:400}
-details.mod>summary::after{content:"▾";color:#888;font-size:14px;transition:transform .15s ease}
-details.mod[open]>summary::after{transform:rotate(-180deg)}
-details.mod .mod-body{padding:0 16px 16px;border-top:1px solid #eef0ee}
-details.mod .mod-body>.card{box-shadow:none;padding:12px 0 0;border-radius:0}
-.nav-mods{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.nav-mods{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
 .nav-mods a{font-size:13px;color:#05683a;text-decoration:none;background:#e7f8ee;padding:6px 10px;border-radius:999px}
+.nav-mods a.active{background:#05683a;color:#fff}
+.mod-grid{display:grid;gap:12px;margin-top:8px}
+.mod-link{display:block;background:#fff;border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08);text-decoration:none;color:inherit}
+.mod-link:hover{outline:2px solid #cfead9}
+.mod-link b{display:block;font-size:18px;margin-bottom:4px}
+.mod-link span{color:#666;font-size:14px}
 textarea.plain{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px}
+.crumb{font-size:14px;margin:0 0 8px}.crumb a{color:#05683a;text-decoration:none}
 </style></head><body><main>${body}</main></body></html>`;
 }
-function loginPage(error) {
-  return page("管理登入", `<h1>簽到管理</h1><p class="sub">中華益師益友協會</p>
+
+function navHtml(activeId) {
+  return `<nav class="nav-mods" aria-label="管理模組">${ADMIN_MODULES.map((m) =>
+    `<a href="${m.path}" class="${m.id === activeId ? "active" : ""}">${esc(m.title)}</a>`,
+  ).join("")}<a href="/admin">目錄</a></nav>`;
+}
+
+function shell(title, activeId, body, { showLogout = true } = {}) {
+  const top = `<div class="top"><div><p class="crumb"><a href="/admin">管理目錄</a>${activeId ? ` ／ ${esc(title)}` : ""}</p>
+<h1>${esc(title)}</h1><p class="sub">中華益師益友協會</p></div>
+${showLogout ? `<form method="post" action="/admin/logout"><button class="gray" type="submit">登出</button></form>` : ""}</div>
+${activeId ? navHtml(activeId) : ""}`;
+  return page(title, `${top}${body}`);
+}
+
+function loginPage(error, nextPath = "/admin") {
+  const next = esc(nextPath || "/admin");
+  return page("管理登入", `<h1>管理登入</h1><p class="sub">中華益師益友協會</p>
 <form class="card" method="post" action="/admin/login">
+<input type="hidden" name="next" value="${next}">
 <label for="pw">管理密碼</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
 <button class="full" type="submit">登入</button>
 ${error ? `<div class="msg err">${esc(error)}</div>` : ""}
+<p class="sub" style="margin-top:16px">之後可為各子頁另設密碼（結構已預留）。</p>
 </form>`);
 }
-function dashboard(sessions, today, banter) {
+
+function indexPage() {
+  const links = ADMIN_MODULES.map((m) =>
+    `<a class="mod-link" href="${m.path}"><b>${esc(m.title)}</b><span>${esc(m.hint)}</span></a>`,
+  ).join("");
+  return shell("管理目錄", null, `<div class="mod-grid">${links}</div>
+<p class="sub" style="margin-top:16px">各模組為獨立子頁，方便之後依幹部開放與加密碼。</p>`);
+}
+
+function checkinPage(sessions, today) {
   const upcoming = sessions.filter((s) => s.date >= today);
   const past = sessions.filter((s) => s.date < today);
   const row = (s) => `<li><div class="meta"><b>${esc(s.name)}${s.custom ? '<span class="tag">臨時</span>' : ""}${s.type ? `<span class="tag">${esc(s.type)}</span>` : ""}</b>
 <small>${esc(s.date.replaceAll("-", "/"))}${s.speaker ? `｜${esc(s.speaker)}` : ""}｜代碼 ${esc(s.id)}</small></div>
 <a class="btn gray" href="/admin/print?id=${encodeURIComponent(s.id)}">QR</a>
 ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-name="${esc(s.name)}">刪除</button>` : ""}</li>`;
-  const cfg = banter?.config || {};
-  const usage = banter?.usage || {};
-  const unknowns = banter?.unknowns || [];
-  const recentGroups = banter?.recentGroups || [];
-  const faqItems = banter?.faqItems || [];
-  const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
-  const faqJson = JSON.stringify(faqItems).replace(/</g, "\\u003c");
-  const allowText = esc((cfg.allowGroupIds || []).join("\n"));
-  const refUrlText = esc((cfg.allowedReferenceUrls || []).join("\n"));
-  const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
-<button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
-  const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
-  return page("簽到管理", `<div class="top"><div><h1>管理後台</h1><p class="sub">中華益師益友協會</p></div>
-<form method="post" action="/admin/logout"><button class="gray" type="submit">登出</button></form></div>
-<nav class="nav-mods" aria-label="模組快速跳轉">
-<a href="#mod-checkin">簽到／活動</a>
-<a href="#mod-banter">群組抬槓</a>
-<a href="#mod-faq">知識庫 FAQ</a>
-<a href="#mod-refurls">允許參考網站</a>
-<a href="#mod-tools">未知問題／工具</a>
-</nav>
-
-<details class="mod" id="mod-checkin" open>
-<summary><span><span class="mod-title">簽到／活動</span><br><span class="mod-hint">新增場次、QR、活動列表</span></span></summary>
-<div class="mod-body">
+  return shell("簽到／活動", "checkin", `
 <form class="card" id="f">
 <label for="name">活動名稱</label><input id="name" maxlength="40" required placeholder="例如：三月讀書會">
 <label for="date">日期</label><input id="date" type="date" required value="${esc(today)}">
@@ -150,16 +210,36 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
 <button class="full" id="b" type="submit">產生簽到 QR</button>
 <div id="m"></div>
 </form>
-<h2 style="margin:20px 0 8px;font-size:17px">即將舉行（${upcoming.length}）</h2>
+<h2>即將舉行（${upcoming.length}）</h2>
 <ul class="list">${upcoming.map(row).join("") || "<li>沒有</li>"}</ul>
-<h2 style="margin:20px 0 8px;font-size:17px">已結束（${past.length}）</h2>
+<h2>已結束（${past.length}）</h2>
 <ul class="list">${past.slice().reverse().map(row).join("") || "<li>沒有</li>"}</ul>
-</div>
-</details>
+<script>
+const m = document.getElementById('m');
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const b = document.getElementById('b'); b.disabled = true; b.textContent = '產生中…';
+  const v = (id) => document.getElementById(id).value.trim();
+  try {
+    const res = await fetch('/admin/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v('name'), date: v('date'), type: document.getElementById('type').value, speaker: v('speaker'), url: v('url'), posterUrl: v('posterUrl') }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '新增失敗');
+    location.href = '/admin/print?id=' + encodeURIComponent(r.session.id) + '&new=1';
+  } catch (err) { m.className = 'msg err'; m.textContent = err.message; b.disabled = false; b.textContent = '產生簽到 QR'; }
+});
+document.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
+  if (!confirm('確定刪除「' + btn.dataset.name + '」？\\n刪除後這個 QR 就不能簽到了（已簽到的紀錄會留在試算表）。')) return;
+  const res = await fetch('/admin/api/sessions/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: btn.dataset.del }) });
+  if (res.ok) location.reload(); else alert((await res.json()).error || '刪除失敗');
+}));
+<\/script>`);
+}
 
-<details class="mod" id="mod-banter" open>
-<summary><span><span class="mod-title">群組抬槓</span><br><span class="mod-hint">一鍵關閉、groupId 白名單、時段、用量</span></span></summary>
-<div class="mod-body">
+function banterPage(cfg, usage, recentGroups) {
+  const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
+  const allowText = esc((cfg.allowGroupIds || []).join("\n"));
+  const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
+  return shell("群組抬槓", "banter", `
 <div class="card" id="banter-card">
 <p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「你說說看」開 15 分鐘。N2 主動開聊本輪不做。時段為台北時間。</p>
 <label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
@@ -176,50 +256,7 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
 <button type="button" class="full" id="banter-save">儲存抬槓設定</button>
 <div id="banter-msg"></div>
 </div>
-</div>
-</details>
-
-<details class="mod" id="mod-faq" open>
-<summary><span><span class="mod-title">協會知識庫 FAQ</span><br><span class="mod-hint">關鍵字／問題、標準答、類別、啟用</span></span></summary>
-<div class="mod-body">
-<div class="card" id="faq-card">
-<p class="sub" style="margin:0 0 12px">抬槓前依關鍵字／問題命中注入標準答。最多 200 條。不知就說不知；只准用 FAQ 與「允許參考網站」。</p>
-<script type="application/json" id="faq-init">${faqJson}</script>
-<div id="faq-list"></div>
-<button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
-<button type="button" class="full" id="faq-save">儲存知識庫</button>
-<div id="faq-msg"></div>
-</div>
-</div>
-</details>
-
-<details class="mod" id="mod-refurls" open>
-<summary><span><span class="mod-title">允許參考網站</span><br><span class="mod-hint">https 白名單；空白＝禁止引用外部網頁</span></span></summary>
-<div class="mod-body">
-<div class="card" id="refurl-card">
-<p class="sub" style="margin:0 0 12px">與群組 groupId 白名單不同：這裡只管「能不能參考網頁」。一行一個 https。</p>
-<label for="allowedReferenceUrls">允許參考的網站</label>
-<textarea id="allowedReferenceUrls" class="plain" rows="4" placeholder="https://example.org/about">${refUrlText}</textarea>
-<button type="button" class="full" id="refurl-save">儲存允許參考網站</button>
-<div id="refurl-msg"></div>
-</div>
-</div>
-</details>
-
-<details class="mod" id="mod-tools" open>
-<summary><span><span class="mod-title">未知問題／其他工具</span><br><span class="mod-hint">近 7 天未知問題、圖文選單</span></span></summary>
-<div class="mod-body">
-<h2 style="margin:12px 0 8px;font-size:17px">未知問題（近 7 天）</h2>
-<ul class="list" id="unknown-list">${unknownRows}</ul>
-<div class="card" style="margin-top:16px">
-<p class="sub" style="margin:0 0 12px">把一對一聊天室下方的選單設成四格：近期活動、最近課程、我的點數、入會。按下去就會以使用者身分送出該指令。</p>
-<button type="button" id="richmenu-btn" class="gray">設定為預設選單</button>
-<div id="richmenu-msg"></div>
-</div>
-</div>
-</details>
 <script>
-const m = document.getElementById('m');
 const DOW = ['日','一','二','三','四','五','六'];
 const winBox = document.getElementById('windows');
 function winRow(w) {
@@ -256,19 +293,21 @@ document.getElementById('banter-save').onclick = async () => {
     box.className = 'msg ok'; box.textContent = '已儲存抬槓設定。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
-document.getElementById('refurl-save').onclick = async () => {
-  const box = document.getElementById('refurl-msg');
-  const allowedReferenceUrls = document.getElementById('allowedReferenceUrls').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
-  try {
-    const res = await fetch('/admin/api/banter', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ allowedReferenceUrls })
-    });
-    const r = await res.json();
-    if (!res.ok) throw new Error(r.error || '儲存失敗');
-    box.className = 'msg ok'; box.textContent = '已儲存允許參考網站（' + (r.config?.allowedReferenceUrls?.length || 0) + ' 筆）。';
-  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
-};
+<\/script>`);
+}
+
+function faqPage(faqItems) {
+  const faqJson = JSON.stringify(faqItems || []).replace(/</g, "\\u003c");
+  return shell("協會知識庫 FAQ", "faq", `
+<div class="card" id="faq-card">
+<p class="sub" style="margin:0 0 12px">抬槓前依關鍵字／問題命中注入標準答。最多 200 條。不知就說不知；只准用 FAQ 與「允許參考網站」。</p>
+<script type="application/json" id="faq-init">${faqJson}</script>
+<div id="faq-list"></div>
+<button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
+<button type="button" class="full" id="faq-save">儲存知識庫</button>
+<div id="faq-msg"></div>
+</div>
+<script>
 const faqBox = document.getElementById('faq-list');
 function faqRow(item) {
   const wrap = document.createElement('div');
@@ -314,24 +353,50 @@ document.getElementById('faq-save').onclick = async () => {
     box.className = 'msg ok'; box.textContent = '已儲存知識庫（' + (r.items?.length || 0) + ' 條）。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
+<\/script>`);
+}
+
+function referencesPage(cfg) {
+  const refUrlText = esc((cfg.allowedReferenceUrls || []).join("\n"));
+  return shell("允許參考網站", "references", `
+<div class="card" id="refurl-card">
+<p class="sub" style="margin:0 0 12px">與群組 groupId 白名單不同：這裡只管「能不能參考網頁」。一行一個 https。</p>
+<label for="allowedReferenceUrls">允許參考的網站</label>
+<textarea id="allowedReferenceUrls" class="plain" rows="6" placeholder="https://example.org/about">${refUrlText}</textarea>
+<button type="button" class="full" id="refurl-save">儲存允許參考網站</button>
+<div id="refurl-msg"></div>
+</div>
+<script>
+document.getElementById('refurl-save').onclick = async () => {
+  const box = document.getElementById('refurl-msg');
+  const allowedReferenceUrls = document.getElementById('allowedReferenceUrls').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+  try {
+    const res = await fetch('/admin/api/banter', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowedReferenceUrls })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '儲存失敗');
+    box.className = 'msg ok'; box.textContent = '已儲存允許參考網站（' + (r.config?.allowedReferenceUrls?.length || 0) + ' 筆）。';
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+<\/script>`);
+}
+
+function unknownPage(unknowns) {
+  const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
+<button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
+  return shell("未知問題／工具", "unknown", `
+<h2>未知問題（近 7 天）</h2>
+<ul class="list" id="unknown-list">${unknownRows}</ul>
+<div class="card" style="margin-top:16px">
+<p class="sub" style="margin:0 0 12px">把一對一聊天室下方的選單設成四格：近期活動、最近課程、我的點數、入會。按下去就會以使用者身分送出該指令。</p>
+<button type="button" id="richmenu-btn" class="gray">設定為預設選單</button>
+<div id="richmenu-msg"></div>
+</div>
+<script>
 document.querySelectorAll('[data-unk]').forEach(btn => btn.addEventListener('click', async () => {
   const res = await fetch('/admin/api/banter/unknown/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: btn.dataset.unk }) });
-  if (res.ok) location.reload(); else alert((await res.json()).error || '刪除失敗');
-}));
-document.getElementById('f').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const b = document.getElementById('b'); b.disabled = true; b.textContent = '產生中…';
-  const v = (id) => document.getElementById(id).value.trim();
-  try {
-    const res = await fetch('/admin/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v('name'), date: v('date'), type: document.getElementById('type').value, speaker: v('speaker'), url: v('url'), posterUrl: v('posterUrl') }) });
-    const r = await res.json();
-    if (!res.ok) throw new Error(r.error || '新增失敗');
-    location.href = '/admin/print?id=' + encodeURIComponent(r.session.id) + '&new=1';
-  } catch (err) { m.className = 'msg err'; m.textContent = err.message; b.disabled = false; b.textContent = '產生簽到 QR'; }
-});
-document.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
-  if (!confirm('確定刪除「' + btn.dataset.name + '」？\\n刪除後這個 QR 就不能簽到了（已簽到的紀錄會留在試算表）。')) return;
-  const res = await fetch('/admin/api/sessions/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: btn.dataset.del }) });
   if (res.ok) location.reload(); else alert((await res.json()).error || '刪除失敗');
 }));
 document.getElementById('richmenu-btn').addEventListener('click', async () => {
@@ -353,14 +418,15 @@ document.getElementById('richmenu-btn').addEventListener('click', async () => {
 });
 <\/script>`);
 }
+
 function printPage(s, url, isNew) {
   const { size, bits } = qrMatrix(url);
-  const data = JSON.stringify({ name: s.name, date: s.date, speaker: s.speaker || "", id: s.id, size, bits }).replace(/</g, "\<");
+  const data = JSON.stringify({ name: s.name, date: s.date, speaker: s.speaker || "", id: s.id, size, bits }).replace(/</g, "\\u003c");
   return page(`${s.name} 簽到 QR`, `<style>@media print{.noprint{display:none}body{background:#fff}main{padding:0}}
 .poster{background:#fff;text-align:center;padding:24px 12px;border-radius:14px} .poster .org{color:#555;font-size:20px;font-weight:700}
 .poster .t{font-size:30px;font-weight:700;margin:6px 0} .poster .d{color:#444;font-size:19px;font-weight:700} .poster svg{width:100%;max-width:420px;height:auto;margin:12px auto;display:block}
 .poster .how{color:#06a04a;font-size:19px;font-weight:700} .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}</style>
-<div class="noprint"><a href="/admin">← 回管理頁</a>${isNew ? '<div class="msg ok">✅ 已新增，現在就可以簽到。</div>' : ""}</div>
+<div class="noprint"><a href="/admin/checkin">← 回簽到／活動</a> · <a href="/admin">目錄</a>${isNew ? '<div class="msg ok">✅ 已新增，現在就可以簽到。</div>' : ""}</div>
 <div class="poster"><div class="org">中華益師益友協會</div><div class="t">${esc(s.name)} 簽到</div>
 <div class="d">${esc(s.date.replaceAll("-", "/"))}${s.speaker ? `｜${esc(s.speaker)}` : ""}</div>
 ${qrSvg(url)}<div class="how">用 LINE 掃描 → 填姓名 → 完成簽到</div></div>
@@ -384,6 +450,7 @@ document.getElementById('dl').addEventListener('click', async () => {
 });
 <\/script>`);
 }
+
 function validateSession(body) {
   const name = String(body?.name ?? "").trim().replace(/\s+/g, " ");
   const date = String(body?.date ?? "").trim();
@@ -404,40 +471,79 @@ function newSessionId(date) {
   const rnd = crypto.getRandomValues(new Uint8Array(4));
   return `E${date.replaceAll("-", "")}-${[...rnd].map((b) => ID_CHARS[b % ID_CHARS.length]).join("")}`;
 }
+
+function safeNextPath(raw) {
+  const s = String(raw || "/admin");
+  if (!s.startsWith("/admin") || s.startsWith("//") || s.includes("://")) return "/admin";
+  return s.slice(0, 200);
+}
+
 export async function handleAdmin(request, env, url, now = new Date()) {
   if (!env.ADMIN_PASSWORD) return html(page("管理頁未啟用", "<h1>管理頁尚未啟用</h1><p>還沒設定管理密碼。</p>"), 503);
   const path = url.pathname.replace(/\/+$/, "") || "/admin";
   const today = new Date(now.getTime() + 8 * 3600 * 1e3).toISOString().slice(0, 10);
+
   if (path === "/admin/login" && request.method === "POST") {
     const form = await request.formData().catch(() => null);
     const pw = String(form?.get("password") ?? "");
+    const next = safeNextPath(form?.get("next"));
     if (!safeEqual(await hmacHex("pw", pw), await hmacHex("pw", env.ADMIN_PASSWORD))) {
       await new Promise((r) => setTimeout(r, 800));
-      return html(loginPage("密碼不對，請再試一次"), 401);
+      return html(loginPage("密碼不對，請再試一次", next), 401);
     }
-    return redirect("/admin", { "Set-Cookie": `${COOKIE}=${await makeToken(env, now.getTime())}; Path=/admin; Max-Age=${MAX_AGE}; HttpOnly; Secure; SameSite=Strict` });
+    return redirect(next, { "Set-Cookie": `${COOKIE}=${await makeToken(env, now.getTime())}; Path=/admin; Max-Age=${MAX_AGE}; HttpOnly; Secure; SameSite=Strict` });
   }
   if (path === "/admin/logout" && request.method === "POST") {
     return redirect("/admin", { "Set-Cookie": `${COOKIE}=; Path=/admin; Max-Age=0; HttpOnly; Secure; SameSite=Strict` });
   }
+
   const authed = await isLoggedIn(request, env, now.getTime());
   if (!authed) {
     if (path.startsWith("/admin/api/")) return json({ error: "請先登入" }, 401);
-    return html(loginPage(), path === "/admin" ? 200 : 401);
+    return html(loginPage("", path.startsWith("/admin/") ? path : "/admin"), path === "/admin" ? 200 : 401);
   }
+
   if (path === "/admin" && request.method === "GET") {
+    return html(indexPage());
+  }
+
+  if (path === "/admin/checkin" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "checkin", now.getTime());
+    if (!gate.ok) return html(loginPage("", path), 401);
+    return html(checkinPage(await loadSessions(env), today));
+  }
+  if (path === "/admin/banter" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "banter", now.getTime());
+    if (!gate.ok) return html(loginPage("", path), 401);
     const config = await loadBanterConfig(env);
     const usage = await loadUsage(env, taipeiParts(now).ym);
-    const unknowns = await listUnknownQuestions(env, 50);
     const recentGroups = await listRecentGroupIds(env, 20);
-    const faqItems = await loadFaqItems(env);
-    return html(dashboard(await loadSessions(env), today, { config, usage, unknowns, recentGroups, faqItems }));
+    return html(banterPage(config, usage, recentGroups));
   }
+  if (path === "/admin/faq" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "faq", now.getTime());
+    if (!gate.ok) return html(loginPage("", path), 401);
+    return html(faqPage(await loadFaqItems(env)));
+  }
+  if (path === "/admin/references" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "references", now.getTime());
+    if (!gate.ok) return html(loginPage("", path), 401);
+    return html(referencesPage(await loadBanterConfig(env)));
+  }
+  if (path === "/admin/unknown" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "unknown", now.getTime());
+    if (!gate.ok) return html(loginPage("", path), 401);
+    return html(unknownPage(await listUnknownQuestions(env, 50)));
+  }
+
   if (path === "/admin/print" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "checkin", now.getTime());
+    if (!gate.ok) return html(loginPage("", "/admin/checkin"), 401);
     const s = await findSession(env, url.searchParams.get("id"));
-    if (!s) return html(page("找不到場次", '<h1>找不到這個場次</h1><p><a href="/admin">回管理頁</a></p>'), 404);
+    if (!s) return html(page("找不到場次", '<h1>找不到這個場次</h1><p><a href="/admin/checkin">回簽到／活動</a></p>'), 404);
     return html(printPage(s, liffUrl(env, s.id), url.searchParams.get("new") === "1"));
   }
+
   if (path.startsWith("/admin/api/") && request.method === "POST") {
     if (!sameOrigin(request)) return json({ error: "來源不符" }, 403);
     if (path === "/admin/api/richmenu") {
@@ -461,7 +567,6 @@ export async function handleAdmin(request, env, url, now = new Date()) {
       const prev = await loadBanterConfig(env);
       const next = {
         ...prev,
-        // N2 保持關閉
         proactiveBanterEnabled: false,
       };
       if ("killSwitch" in body) next.killSwitch = Boolean(body.killSwitch);
@@ -521,5 +626,5 @@ export async function handleAdmin(request, env, url, now = new Date()) {
       return json({ ok: true });
     }
   }
-  return html(page("找不到頁面", '<h1>找不到頁面</h1><p><a href="/admin">回管理頁</a></p>'), 404);
+  return html(page("找不到頁面", '<h1>找不到頁面</h1><p><a href="/admin">回管理目錄</a></p>'), 404);
 }
