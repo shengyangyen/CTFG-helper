@@ -3,6 +3,7 @@
  * N2 proactive banter: intentionally not implemented this round.
  */
 
+import { buildKnowledgeContext } from "./banter-knowledge.js";
 import {
   MONTHLY_BUDGET_TWD,
   bumpAbuseCount,
@@ -60,17 +61,19 @@ function looksUnknown(reply) {
   return /我(不太|不)確定|不清楚|不知道|找不到|建議(直接)?(問|找)幹部|無法回答/.test(t);
 }
 
-function systemPrompt(publicDigest) {
+function systemPrompt(publicDigest, knowledgeBlock = "") {
   return `你是「中華益師益友協會」官方帳號機器人，用台灣口語繁體中文回覆，可以輕鬆抬槓、有個性，但保持友善。
 
 只能輸出純文字，禁止自稱會畫圖、開工具、多步代理或執行程式。
 
-可答：活動時間地點報名方式、怎麼查點數（引導私訊輸入「我的點數」）、公開活動資訊、輕鬆聊天。
-不可：金額細節、會籍細節、個資、簽到／會員資料、替幹部做決定、亂承諾優惠或名額。
+可答：活動時間地點報名方式、怎麼查點數（引導私訊輸入「我的點數」）、公開活動資訊、輕鬆聊天、以及下方 FAQ／允許來源內的事實。
+不可：金額細節、會籍細節、個資、簽到／會員資料、替幹部做決定、亂承諾優惠或名額；禁止引用未列在白名單的網址或編造網頁內容。
 不知道就坦白說不知並請對方找幹部；不要編造場次。
 
 以下是目前公開活動摘要（可能不完整，僅供參考）：
-${publicDigest || "（暫無）"}`;
+${publicDigest || "（暫無）"}
+
+${knowledgeBlock || ""}`;
 }
 
 async function publicDigest(env, now) {
@@ -207,8 +210,9 @@ export async function buildBanterReply(env, { content, groupId }, now = new Date
 
   try {
     const digest = await publicDigest(env, now);
+    const knowledge = await buildKnowledgeContext(env, q, { fetchPages: true });
     const result = await callProvider(env, {
-      system: systemPrompt(digest),
+      system: systemPrompt(digest, knowledge.block),
       user: q.slice(0, 1000),
     });
     await recordUsage(

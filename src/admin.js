@@ -1,4 +1,10 @@
 import {
+  loadFaqItems,
+  normalizeFaqItem,
+  normalizeReferenceUrls,
+  saveFaqItems,
+} from "./banter-knowledge.js";
+import {
   MONTHLY_BUDGET_TWD,
   deleteUnknownQuestion,
   formatWindows,
@@ -96,8 +102,11 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
   const usage = banter?.usage || {};
   const unknowns = banter?.unknowns || [];
   const recentGroups = banter?.recentGroups || [];
+  const faqItems = banter?.faqItems || [];
   const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
+  const faqJson = JSON.stringify(faqItems).replace(/</g, "\\u003c");
   const allowText = esc((cfg.allowGroupIds || []).join("\n"));
+  const refUrlText = esc((cfg.allowedReferenceUrls || []).join("\n"));
   const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
 <button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
   const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
@@ -113,12 +122,23 @@ ${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-nam
 <ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
 <label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
 <textarea id="allowGroupIds" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px">${allowText}</textarea>
+<label for="allowedReferenceUrls">允許參考的網站（https，一行一個；空白＝禁止引用外部網頁）</label>
+<textarea id="allowedReferenceUrls" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px" placeholder="https://example.org/about">${refUrlText}</textarea>
 <label>時段（多段）</label>
 <div id="windows"></div>
 <script type="application/json" id="windows-init">${windowsJson}</script>
 <button type="button" class="gray" id="add-window">＋新增時段</button>
 <button type="button" class="full" id="banter-save">儲存抬槓設定</button>
 <div id="banter-msg"></div>
+</div>
+<h2>協會知識庫（FAQ／事實）</h2>
+<div class="card" id="faq-card">
+<p class="sub" style="margin:0 0 12px">抬槓前會依關鍵字／問題命中注入標準答。類別＋啟用可篩。最多 200 條。不知就說不知；只准用 FAQ 與上方允許網址。</p>
+<script type="application/json" id="faq-init">${faqJson}</script>
+<div id="faq-list"></div>
+<button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
+<button type="button" class="full" id="faq-save">儲存知識庫</button>
+<div id="faq-msg"></div>
 </div>
 <h2>未知問題（近 7 天）</h2>
 <ul class="list" id="unknown-list">${unknownRows}</ul>
@@ -174,14 +194,60 @@ document.getElementById('banter-save').onclick = async () => {
     end: row.querySelector('[data-k=end]').value,
   }));
   const allowGroupIds = document.getElementById('allowGroupIds').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+  const allowedReferenceUrls = document.getElementById('allowedReferenceUrls').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
   try {
     const res = await fetch('/admin/api/banter', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds })
+      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds, allowedReferenceUrls })
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '儲存失敗');
     box.className = 'msg ok'; box.textContent = '已儲存抬槓設定。';
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+const faqBox = document.getElementById('faq-list');
+function faqRow(item) {
+  const wrap = document.createElement('div');
+  wrap.className = 'card';
+  wrap.style.cssText = 'margin:10px 0;padding:12px;box-shadow:none;border:1px solid #e5e7e5';
+  wrap.dataset.id = item.id || '';
+  wrap.innerHTML = '<label>問題</label><input data-k="question" maxlength="200" value="">'
+    + '<label>關鍵字 <span class="hint">逗號分隔</span></label><input data-k="keywords" maxlength="200" value="" placeholder="報名,入會">'
+    + '<label>標準答</label><textarea data-k="answer" rows="3" maxlength="2000" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px"></textarea>'
+    + '<label>類別</label><input data-k="category" maxlength="40" value="">'
+    + '<label style="margin-top:10px"><input type="checkbox" data-k="enabled"> 啟用</label>'
+    + '<button type="button" class="red" data-rm style="margin-top:8px">刪除此條</button>';
+  wrap.querySelector('[data-k=question]').value = item.question || '';
+  wrap.querySelector('[data-k=keywords]').value = Array.isArray(item.keywords) ? item.keywords.join(',') : (item.keywords || '');
+  wrap.querySelector('[data-k=answer]').value = item.answer || '';
+  wrap.querySelector('[data-k=category]').value = item.category || '一般';
+  wrap.querySelector('[data-k=enabled]').checked = item.enabled !== false;
+  wrap.querySelector('[data-rm]').onclick = () => wrap.remove();
+  return wrap;
+}
+try {
+  const initFaq = JSON.parse(document.getElementById('faq-init').textContent || '[]');
+  (initFaq.length ? initFaq : []).forEach(it => faqBox.appendChild(faqRow(it)));
+} catch (e) {}
+document.getElementById('faq-add').onclick = () => faqBox.appendChild(faqRow({ category: '一般', enabled: true, keywords: [], question: '', answer: '' }));
+document.getElementById('faq-save').onclick = async () => {
+  const box = document.getElementById('faq-msg');
+  const items = [...faqBox.querySelectorAll(':scope > div')].map(row => ({
+    id: row.dataset.id || undefined,
+    question: row.querySelector('[data-k=question]').value.trim(),
+    keywords: row.querySelector('[data-k=keywords]').value.trim(),
+    answer: row.querySelector('[data-k=answer]').value.trim(),
+    category: row.querySelector('[data-k=category]').value.trim() || '一般',
+    enabled: row.querySelector('[data-k=enabled]').checked,
+  }));
+  try {
+    const res = await fetch('/admin/api/banter/faq', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '儲存失敗');
+    box.className = 'msg ok'; box.textContent = '已儲存知識庫（' + (r.items?.length || 0) + ' 條）。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 document.querySelectorAll('[data-unk]').forEach(btn => btn.addEventListener('click', async () => {
@@ -300,7 +366,8 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     const usage = await loadUsage(env, taipeiParts(now).ym);
     const unknowns = await listUnknownQuestions(env, 50);
     const recentGroups = await listRecentGroupIds(env, 20);
-    return html(dashboard(await loadSessions(env), today, { config, usage, unknowns, recentGroups }));
+    const faqItems = await loadFaqItems(env);
+    return html(dashboard(await loadSessions(env), today, { config, usage, unknowns, recentGroups, faqItems }));
   }
   if (path === "/admin/print" && request.method === "GET") {
     const s = await findSession(env, url.searchParams.get("id"));
@@ -338,15 +405,31 @@ export async function handleAdmin(request, env, url, now = new Date()) {
         .map((s) => String(s).trim())
         .filter(Boolean)
         .slice(0, 50);
+      const allowedReferenceUrls = normalizeReferenceUrls(
+        Array.isArray(body.allowedReferenceUrls) ? body.allowedReferenceUrls : prev.allowedReferenceUrls || [],
+      );
       const saved = await saveBanterConfig(env, {
         ...prev,
         killSwitch: Boolean(body.killSwitch),
         windows,
         allowGroupIds,
+        allowedReferenceUrls,
         // N2 保持關閉
         proactiveBanterEnabled: false,
       });
       return json({ ok: true, config: saved });
+    }
+    if (path === "/admin/api/banter/faq") {
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      if (rawItems.length > 200) return json({ error: "FAQ 最多 200 條" }, 400);
+      const normalized = rawItems
+        .map((x) => normalizeFaqItem(x, { id: x?.id }))
+        .filter(Boolean);
+      if (rawItems.length && !normalized.length) {
+        return json({ error: "每條需有標準答，且關鍵字或問題至少填一項" }, 400);
+      }
+      const items = await saveFaqItems(env, normalized);
+      return json({ ok: true, items });
     }
     if (path === "/admin/api/banter/unknown/delete") {
       await deleteUnknownQuestion(env, String(body?.id ?? ""));

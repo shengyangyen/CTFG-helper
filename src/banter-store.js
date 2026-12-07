@@ -14,6 +14,8 @@ export function defaultBanterConfig() {
     killSwitch: true,
     windows: [],
     allowGroupIds: [],
+    /** 允許 banter 參考的 https URL（白名單）；空＝禁止引用外部網頁 */
+    allowedReferenceUrls: [],
     warnRatio: DEFAULT_WARN_RATIO,
     // N2 定時主動開聊：本輪不做，開關預設關
     proactiveBanterEnabled: false,
@@ -34,6 +36,9 @@ export async function loadBanterConfig(env) {
       ...raw,
       windows: Array.isArray(raw.windows) ? raw.windows : [],
       allowGroupIds: Array.isArray(raw.allowGroupIds) ? raw.allowGroupIds.map(String) : [],
+      allowedReferenceUrls: Array.isArray(raw.allowedReferenceUrls)
+        ? raw.allowedReferenceUrls.map(String)
+        : [],
       warnRatio: typeof raw.warnRatio === "number" ? raw.warnRatio : DEFAULT_WARN_RATIO,
       killSwitch: Boolean(raw.killSwitch),
       proactiveBanterEnabled: Boolean(raw.proactiveBanterEnabled),
@@ -52,6 +57,9 @@ export async function saveBanterConfig(env, config) {
     ...config,
     windows: Array.isArray(config.windows) ? config.windows : [],
     allowGroupIds: Array.isArray(config.allowGroupIds) ? config.allowGroupIds.map(String) : [],
+    allowedReferenceUrls: Array.isArray(config.allowedReferenceUrls)
+      ? config.allowedReferenceUrls.map(String)
+      : [],
     updatedAt: new Date().toISOString(),
   };
   await env.SESSIONS_KV.put(BANTER_CONFIG_KEY, JSON.stringify(next));
