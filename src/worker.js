@@ -1,0 +1,81 @@
+import { handleAdmin } from "./admin.js";
+import { handleEvents } from "./bot.js";
+import { handleCheckin } from "./checkin.js";
+import { renderLiffPage } from "./liff-page.js";
+import { HttpError, verifySignature } from "./line.js";
+import { handleMemberGet, handleMemberSubmit } from "./member.js";
+import { renderMemberPage } from "./member-page.js";
+import { loadSessions } from "./sessions-util.js";
+
+function json(obj, status = 200, extra = {}) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...extra },
+  });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === "/webhook" && request.method === "POST") {
+        const raw = await request.text();
+        const ok = await verifySignature(env.LINE_CHANNEL_SECRET, raw, request.headers.get("x-line-signature"));
+        if (!ok) return new Response("invalid signature", { status: 401 });
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          return new Response("bad json", { status: 400 });
+        }
+        const work = handleEvents(body.events, env);
+        if (ctx?.waitUntil) ctx.waitUntil(work);
+        else await work;
+        return new Response("ok");
+      }
+      if (url.pathname === "/liff" && request.method === "GET") {
+        return new Response(renderLiffPage(env, await loadSessions(env)), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+      if ((url.pathname === "/liff/member" || url.pathname === "/liff/member/") && request.method === "GET") {
+        return new Response(renderMemberPage(env), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+      }
+      if (url.pathname === "/api/member/get" && request.method === "POST") {
+        return json(await handleMemberGet(request, env), 200, { "Cache-Control": "no-store" });
+      }
+      if (url.pathname === "/api/member" && request.method === "POST") {
+        return json(await handleMemberSubmit(request, env), 200, { "Cache-Control": "no-store" });
+      }
+      if (url.pathname === "/api/checkin" && request.method === "POST") {
+        return json(await handleCheckin(request, env));
+      }
+      if (url.pathname === "/api/sessions" && request.method === "GET") {
+        return json((await loadSessions(env)).map(({ id, name, date, speaker }) => ({ id, name, date, speaker })));
+      }
+      if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+        return await handleAdmin(request, env, url);
+      }
+      if (request.method === "GET" && /^\/posters\/[A-Za-z0-9._-]+\.jpg$/.test(url.pathname)) {
+        const headers = new Headers({
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "public, max-age=86400"
+        });
+        if (env.ASSETS) {
+          const res = await env.ASSETS.fetch(request);
+          if (res.ok) return new Response(res.body, { status: 200, headers });
+        }
+        if (env.SESSIONS_KV) {
+          const name = url.pathname.slice("/posters/".length);
+          const buf = await env.SESSIONS_KV.get(`poster:${name}`, { type: "arrayBuffer" });
+          if (buf) return new Response(buf, { status: 200, headers });
+        }
+        return new Response("not found", { status: 404 });
+      }
+      if (url.pathname === "/health") return new Response("ok");
+      return new Response("not found", { status: 404 });
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      console.error("未預期錯誤", e.message);
+      return json({ error: "系統忙碌，請稍後再試或找工作人員手寫簽到" }, 500);
+    }
+  }
+};

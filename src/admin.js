@@ -1,0 +1,371 @@
+import {
+  MONTHLY_BUDGET_TWD,
+  deleteUnknownQuestion,
+  formatWindows,
+  listUnknownQuestions,
+  loadBanterConfig,
+  loadUsage,
+  normalizeWindow,
+  saveBanterConfig,
+  taipeiParts,
+} from "./banter-store.js";
+import { HttpError } from "./line.js";
+import { liffUrl } from "./messages.js";
+import { qrMatrix, qrSvg } from "./qr.js";
+import { setupRichMenu } from "./richmenu.js";
+import {
+  findSession,
+  loadCustomSessions,
+  loadSessions,
+  saveCustomSessions,
+} from "./sessions-util.js";
+
+const COOKIE = "tg_admin";
+const MAX_AGE = 30 * 24 * 3600;
+const enc2 = new TextEncoder();
+const FONT = `"Microsoft JhengHei","微軟正黑體","Noto Sans TC","PingFang TC",sans-serif`;
+const ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+async function hmacHex(key, msg) {
+  const k = await crypto.subtle.importKey("raw", enc2.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, enc2.encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function makeToken(env, now = Date.now()) {
+  const exp = Math.floor(now / 1e3) + MAX_AGE;
+  return `${exp}.${await hmacHex(env.ADMIN_PASSWORD, `admin:${exp}`)}`;
+}
+async function isLoggedIn(request, env, now = Date.now()) {
+  if (!env.ADMIN_PASSWORD) return false;
+  const m = (request.headers.get("cookie") || "").match(/(?:^|;\s*)tg_admin=([0-9]+)\.([0-9a-f]{64})/);
+  if (!m) return false;
+  if (Number(m[1]) < now / 1e3) return false;
+  return safeEqual(await hmacHex(env.ADMIN_PASSWORD, `admin:${m[1]}`), m[2]);
+}
+function sameOrigin(request) {
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin;
+}
+const html = (body, status = 200, headers = {}) => new Response(body, {
+  status,
+  headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin", ...headers }
+});
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+const redirect = (to, headers = {}) => new Response(null, { status: 303, headers: { Location: to, ...headers } });
+function page(title, body) {
+  return `<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>${esc(title)}｜中華益師益友協會</title>
+<style>
+body{font-family:${FONT};margin:0;background:#f6f7f5;color:#222;font-size:17px}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:24px;margin:8px 0 4px} h2{font-size:20px;margin:28px 0 10px} .sub{color:#666;margin:0 0 16px;font-size:14px}
+.card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+label{display:block;font-weight:700;margin:14px 0 6px} .hint{font-weight:400;color:#888;font-size:14px}
+input,select{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px;background:#fff}
+button,.btn{display:inline-block;font:inherit;font-weight:700;padding:12px 18px;border:0;border-radius:12px;background:#06c755;color:#fff;text-decoration:none;cursor:pointer}
+button.full{width:100%;margin-top:20px} .btn.gray,button.gray{background:#e9ecea;color:#333} button.red{background:#fdecec;color:#a11}
+.msg{margin-top:12px;padding:12px;border-radius:10px;white-space:pre-line} .err{background:#fdecec;color:#a11} .ok{background:#e7f8ee;color:#05683a}
+ul.list{list-style:none;padding:0;margin:0} ul.list li{background:#fff;border-radius:12px;padding:12px 14px;margin:8px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.meta{flex:1;min-width:200px} .meta b{display:block} .meta small{color:#777} .tag{font-size:12px;background:#fff4d6;color:#8a5a00;border-radius:6px;padding:2px 6px;margin-left:6px}
+.top{display:flex;justify-content:space-between;align-items:center}
+</style></head><body><main>${body}</main></body></html>`;
+}
+function loginPage(error) {
+  return page("管理登入", `<h1>簽到管理</h1><p class="sub">中華益師益友協會</p>
+<form class="card" method="post" action="/admin/login">
+<label for="pw">管理密碼</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+<button class="full" type="submit">登入</button>
+${error ? `<div class="msg err">${esc(error)}</div>` : ""}
+</form>`);
+}
+function dashboard(sessions, today, banter) {
+  const upcoming = sessions.filter((s) => s.date >= today);
+  const past = sessions.filter((s) => s.date < today);
+  const row = (s) => `<li><div class="meta"><b>${esc(s.name)}${s.custom ? '<span class="tag">臨時</span>' : ""}${s.type ? `<span class="tag">${esc(s.type)}</span>` : ""}</b>
+<small>${esc(s.date.replaceAll("-", "/"))}${s.speaker ? `｜${esc(s.speaker)}` : ""}｜代碼 ${esc(s.id)}</small></div>
+<a class="btn gray" href="/admin/print?id=${encodeURIComponent(s.id)}">QR</a>
+${s.custom ? `<button class="red" type="button" data-del="${esc(s.id)}" data-name="${esc(s.name)}">刪除</button>` : ""}</li>`;
+  const cfg = banter?.config || {};
+  const usage = banter?.usage || {};
+  const unknowns = banter?.unknowns || [];
+  const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
+  const allowText = esc((cfg.allowGroupIds || []).join("\n"));
+  const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
+<button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
+  return page("簽到管理", `<div class="top"><div><h1>簽到管理</h1><p class="sub">中華益師益友協會</p></div>
+<form method="post" action="/admin/logout"><button class="gray" type="submit">登出</button></form></div>
+<h2>群組抬槓客服</h2>
+<div class="card" id="banter-card">
+<p class="sub" style="margin:0 0 12px">一鍵關閉、時段（台北時間）、白名單群。聊天模式：群內 @我＋「你說說看」開 15 分鐘。N2 主動開聊本輪不做。</p>
+<label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
+<p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
+<p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
+<label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
+<textarea id="allowGroupIds" rows="3" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px">${allowText}</textarea>
+<label>時段（多段）</label>
+<div id="windows"></div>
+<script type="application/json" id="windows-init">${windowsJson}</script>
+<button type="button" class="gray" id="add-window">＋新增時段</button>
+<button type="button" class="full" id="banter-save">儲存抬槓設定</button>
+<div id="banter-msg"></div>
+</div>
+<h2>未知問題（近 7 天）</h2>
+<ul class="list" id="unknown-list">${unknownRows}</ul>
+<h2>新增活動</h2>
+<form class="card" id="f">
+<label for="name">活動名稱</label><input id="name" maxlength="40" required placeholder="例如：三月讀書會">
+<label for="date">日期</label><input id="date" type="date" required value="${esc(today)}">
+<label for="type">類型</label>
+<select id="type">
+<option value="課程">課程（會出現在「上課囉」）</option>
+<option value="活動" selected>活動</option>
+<option value="會議">會議（不會出現在行事曆或上課囉）</option>
+</select>
+<label for="speaker">講師 <span class="hint">（選填）</span></label><input id="speaker" maxlength="20">
+<label for="url">報名網址 <span class="hint">（選填，例如活動通連結；有填才會顯示在「近期活動」等回覆）</span></label><input id="url" type="url" maxlength="300" placeholder="https://">
+<label for="posterUrl">海報網址 <span class="hint">（選填，需為 https 圖片；會隨課程回覆一起送出）</span></label><input id="posterUrl" type="url" maxlength="300" placeholder="https://">
+<button class="full" id="b" type="submit">產生簽到 QR</button>
+<div id="m"></div>
+</form>
+<h2>即將舉行（${upcoming.length}）</h2><ul class="list">${upcoming.map(row).join("") || "<li>沒有</li>"}</ul>
+<h2>已結束（${past.length}）</h2><ul class="list">${past.slice().reverse().map(row).join("") || "<li>沒有</li>"}</ul>
+<h2>圖文選單</h2>
+<div class="card">
+<p class="sub" style="margin:0 0 12px">把一對一聊天室下方的選單設成四格：近期活動、最近課程、我的點數、入會。按下去就會以使用者身分送出該指令。</p>
+<button type="button" id="richmenu-btn" class="gray">設定為預設選單</button>
+<div id="richmenu-msg"></div>
+</div>
+<script>
+const m = document.getElementById('m');
+const DOW = ['日','一','二','三','四','五','六'];
+const winBox = document.getElementById('windows');
+function winRow(w) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0';
+  wrap.innerHTML = '<select data-k="dow">' + DOW.map((l,i) => '<option value="'+i+'"'+(Number(w.dow)===i?' selected':'')+'>週'+l+'</option>').join('') + '</select>'
+    + '<input data-k="start" type="time" value="'+(w.start||'13:00')+'">'
+    + '<span>～</span>'
+    + '<input data-k="end" type="time" value="'+(w.end||'17:00')+'">'
+    + '<button type="button" class="red" data-rm>刪</button>';
+  wrap.querySelector('[data-rm]').onclick = () => wrap.remove();
+  return wrap;
+}
+try {
+  const init = JSON.parse(document.getElementById('windows-init').textContent || '[]');
+  (init.length ? init : []).forEach(w => winBox.appendChild(winRow(w)));
+} catch (e) {}
+document.getElementById('add-window').onclick = () => winBox.appendChild(winRow({ dow: 6, start: '13:00', end: '17:00' }));
+document.getElementById('banter-save').onclick = async () => {
+  const box = document.getElementById('banter-msg');
+  const windows = [...winBox.querySelectorAll(':scope > div')].map(row => ({
+    dow: Number(row.querySelector('[data-k=dow]').value),
+    start: row.querySelector('[data-k=start]').value,
+    end: row.querySelector('[data-k=end]').value,
+  }));
+  const allowGroupIds = document.getElementById('allowGroupIds').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+  try {
+    const res = await fetch('/admin/api/banter', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '儲存失敗');
+    box.className = 'msg ok'; box.textContent = '已儲存抬槓設定。';
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+document.querySelectorAll('[data-unk]').forEach(btn => btn.addEventListener('click', async () => {
+  const res = await fetch('/admin/api/banter/unknown/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: btn.dataset.unk }) });
+  if (res.ok) location.reload(); else alert((await res.json()).error || '刪除失敗');
+}));
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const b = document.getElementById('b'); b.disabled = true; b.textContent = '產生中…';
+  const v = (id) => document.getElementById(id).value.trim();
+  try {
+    const res = await fetch('/admin/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v('name'), date: v('date'), type: document.getElementById('type').value, speaker: v('speaker'), url: v('url'), posterUrl: v('posterUrl') }) });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '新增失敗');
+    location.href = '/admin/print?id=' + encodeURIComponent(r.session.id) + '&new=1';
+  } catch (err) { m.className = 'msg err'; m.textContent = err.message; b.disabled = false; b.textContent = '產生簽到 QR'; }
+});
+document.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
+  if (!confirm('確定刪除「' + btn.dataset.name + '」？\\n刪除後這個 QR 就不能簽到了（已簽到的紀錄會留在試算表）。')) return;
+  const res = await fetch('/admin/api/sessions/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: btn.dataset.del }) });
+  if (res.ok) location.reload(); else alert((await res.json()).error || '刪除失敗');
+}));
+document.getElementById('richmenu-btn').addEventListener('click', async () => {
+  if (!confirm('確定要把官方帳號的預設圖文選單換成這一版？')) return;
+  const btn = document.getElementById('richmenu-btn');
+  const box = document.getElementById('richmenu-msg');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/admin/api/richmenu', { method: 'POST' });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '設定失敗');
+    box.className = 'msg ok';
+    box.textContent = '已設為預設選單（編號 ' + r.richMenuId + '）。';
+  } catch (err) {
+    box.className = 'msg err';
+    box.textContent = err.message;
+    btn.disabled = false;
+  }
+});
+<\/script>`);
+}
+function printPage(s, url, isNew) {
+  const { size, bits } = qrMatrix(url);
+  const data = JSON.stringify({ name: s.name, date: s.date, speaker: s.speaker || "", id: s.id, size, bits }).replace(/</g, "\<");
+  return page(`${s.name} 簽到 QR`, `<style>@media print{.noprint{display:none}body{background:#fff}main{padding:0}}
+.poster{background:#fff;text-align:center;padding:24px 12px;border-radius:14px} .poster .org{color:#555;font-size:20px;font-weight:700}
+.poster .t{font-size:30px;font-weight:700;margin:6px 0} .poster .d{color:#444;font-size:19px;font-weight:700} .poster svg{width:100%;max-width:420px;height:auto;margin:12px auto;display:block}
+.poster .how{color:#06a04a;font-size:19px;font-weight:700} .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}</style>
+<div class="noprint"><a href="/admin">← 回管理頁</a>${isNew ? '<div class="msg ok">✅ 已新增，現在就可以簽到。</div>' : ""}</div>
+<div class="poster"><div class="org">中華益師益友協會</div><div class="t">${esc(s.name)} 簽到</div>
+<div class="d">${esc(s.date.replaceAll("-", "/"))}${s.speaker ? `｜${esc(s.speaker)}` : ""}</div>
+${qrSvg(url)}<div class="how">用 LINE 掃描 → 填姓名 → 完成簽到</div></div>
+<div class="actions noprint"><button id="dl" type="button">下載 PNG</button><button class="gray" type="button" onclick="print()">列印</button></div>
+<p class="sub noprint">場次代碼：${esc(s.id)}<br>簽到網址：${esc(url)}</p>
+<script>
+const Q = ${data};
+document.getElementById('dl').addEventListener('click', async () => {
+  const W = 1000, H = 1400, F = ${JSON.stringify(FONT)};
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.textAlign = 'center'; g.textBaseline = 'top';
+  const fit = (t, size, weight) => { let s = size; do { g.font = weight + ' ' + s + 'px ' + F; s -= 2; } while (g.measureText(t).width > W - 60 && s > 20); };
+  g.fillStyle = '#555'; fit('中華益師益友協會', 44, 'bold'); g.fillText('中華益師益友協會', W / 2, 40);
+  const title = Q.name + ' 簽到'; g.fillStyle = '#222'; fit(title, 76, 'bold'); g.fillText(title, W / 2, 110);
+  const sub = Q.date.replaceAll('-', '/') + (Q.speaker ? '｜' + Q.speaker : ''); g.fillStyle = '#444'; fit(sub, 44, 'bold'); g.fillText(sub, W / 2, 215);
+  const n = Q.size + 4, cell = Math.floor(900 / n), x0 = (W - cell * n) / 2, y0 = 290 + (900 - cell * n) / 2;
+  g.fillStyle = '#000';
+  for (let r = 0; r < Q.size; r++) for (let k = 0; k < Q.size; k++) if (Q.bits[r * Q.size + k] === '1') g.fillRect(x0 + (k + 2) * cell, y0 + (r + 2) * cell, cell, cell);
+  g.fillStyle = '#06a04a'; fit('用 LINE 掃描 → 填姓名 → 完成簽到', 46, 'bold'); g.fillText('用 LINE 掃描 → 填姓名 → 完成簽到', W / 2, 1210);
+  const a = document.createElement('a'); a.download = Q.id + '_' + Q.name + '_簽到QR.png'; a.href = c.toDataURL('image/png'); a.click();
+});
+<\/script>`);
+}
+function validateSession(body) {
+  const name = String(body?.name ?? "").trim().replace(/\s+/g, " ");
+  const date = String(body?.date ?? "").trim();
+  const speaker = String(body?.speaker ?? "").trim().replace(/\s+/g, " ");
+  const url = String(body?.url ?? "").trim();
+  const posterUrl = String(body?.posterUrl ?? "").trim();
+  const type = String(body?.type ?? "活動").trim();
+  if (!name) throw new HttpError(400, "請填活動名稱");
+  if (name.length > 40) throw new HttpError(400, "活動名稱最多 40 個字");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || (new Date(`${date}T00:00:00Z`)).toISOString().slice(0, 10) !== date) throw new HttpError(400, "日期格式不對");
+  if (!["課程", "活動", "會議"].includes(type)) throw new HttpError(400, "類型請選課程、活動或會議");
+  if (speaker.length > 20) throw new HttpError(400, "講師最多 20 個字");
+  if (url && !/^https:\/\/[^\s<>"]+$/.test(url)) throw new HttpError(400, "報名網址要以 https:// 開頭");
+  if (posterUrl && !/^https:\/\/[^\s<>"]+$/.test(posterUrl)) throw new HttpError(400, "海報網址要以 https:// 開頭");
+  return { name, date, type, speaker, url, posterUrl };
+}
+function newSessionId(date) {
+  const rnd = crypto.getRandomValues(new Uint8Array(4));
+  return `E${date.replaceAll("-", "")}-${[...rnd].map((b) => ID_CHARS[b % ID_CHARS.length]).join("")}`;
+}
+export async function handleAdmin(request, env, url, now = new Date()) {
+  if (!env.ADMIN_PASSWORD) return html(page("管理頁未啟用", "<h1>管理頁尚未啟用</h1><p>還沒設定管理密碼。</p>"), 503);
+  const path = url.pathname.replace(/\/+$/, "") || "/admin";
+  const today = new Date(now.getTime() + 8 * 3600 * 1e3).toISOString().slice(0, 10);
+  if (path === "/admin/login" && request.method === "POST") {
+    const form = await request.formData().catch(() => null);
+    const pw = String(form?.get("password") ?? "");
+    if (!safeEqual(await hmacHex("pw", pw), await hmacHex("pw", env.ADMIN_PASSWORD))) {
+      await new Promise((r) => setTimeout(r, 800));
+      return html(loginPage("密碼不對，請再試一次"), 401);
+    }
+    return redirect("/admin", { "Set-Cookie": `${COOKIE}=${await makeToken(env, now.getTime())}; Path=/admin; Max-Age=${MAX_AGE}; HttpOnly; Secure; SameSite=Strict` });
+  }
+  if (path === "/admin/logout" && request.method === "POST") {
+    return redirect("/admin", { "Set-Cookie": `${COOKIE}=; Path=/admin; Max-Age=0; HttpOnly; Secure; SameSite=Strict` });
+  }
+  const authed = await isLoggedIn(request, env, now.getTime());
+  if (!authed) {
+    if (path.startsWith("/admin/api/")) return json({ error: "請先登入" }, 401);
+    return html(loginPage(), path === "/admin" ? 200 : 401);
+  }
+  if (path === "/admin" && request.method === "GET") {
+    const config = await loadBanterConfig(env);
+    const usage = await loadUsage(env, taipeiParts(now).ym);
+    const unknowns = await listUnknownQuestions(env, 50);
+    return html(dashboard(await loadSessions(env), today, { config, usage, unknowns }));
+  }
+  if (path === "/admin/print" && request.method === "GET") {
+    const s = await findSession(env, url.searchParams.get("id"));
+    if (!s) return html(page("找不到場次", '<h1>找不到這個場次</h1><p><a href="/admin">回管理頁</a></p>'), 404);
+    return html(printPage(s, liffUrl(env, s.id), url.searchParams.get("new") === "1"));
+  }
+  if (path.startsWith("/admin/api/") && request.method === "POST") {
+    if (!sameOrigin(request)) return json({ error: "來源不符" }, 403);
+    if (path === "/admin/api/richmenu") {
+      try {
+        const result = await setupRichMenu(env);
+        return json({ ok: true, richMenuId: result.richMenuId });
+      } catch (e) {
+        if (e instanceof HttpError) return json({ error: e.message }, e.status);
+        console.error("設定圖文選單失敗", e.message);
+        return json({ error: "設定圖文選單失敗，請稍後再試" }, 502);
+      }
+    }
+    if (!env.SESSIONS_KV) return json({ error: "尚未設定場次儲存空間（KV）" }, 503);
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "資料格式錯誤" }, 400);
+    }
+    if (path === "/admin/api/banter") {
+      const prev = await loadBanterConfig(env);
+      const windows = (Array.isArray(body.windows) ? body.windows : [])
+        .map(normalizeWindow)
+        .filter(Boolean);
+      if ((body.windows || []).length && !windows.length) {
+        return json({ error: "時段格式不對（需週幾＋開始＜結束）" }, 400);
+      }
+      const allowGroupIds = (Array.isArray(body.allowGroupIds) ? body.allowGroupIds : [])
+        .map((s) => String(s).trim())
+        .filter(Boolean)
+        .slice(0, 50);
+      const saved = await saveBanterConfig(env, {
+        ...prev,
+        killSwitch: Boolean(body.killSwitch),
+        windows,
+        allowGroupIds,
+        // N2 保持關閉
+        proactiveBanterEnabled: false,
+      });
+      return json({ ok: true, config: saved });
+    }
+    if (path === "/admin/api/banter/unknown/delete") {
+      await deleteUnknownQuestion(env, String(body?.id ?? ""));
+      return json({ ok: true });
+    }
+    if (path === "/admin/api/sessions") {
+      const input = validateSession(body);
+      const list = await loadCustomSessions(env);
+      if (list.length >= 500) return json({ error: "臨時場次太多，請先刪除舊的" }, 400);
+      const session = { id: newSessionId(input.date), ...input, createdAt: now.toISOString() };
+      if (!session.speaker) delete session.speaker;
+      if (!session.url) delete session.url;
+      if (!session.posterUrl) delete session.posterUrl;
+      list.push(session);
+      await saveCustomSessions(env, list);
+      return json({ session, liffUrl: liffUrl(env, session.id) });
+    }
+    if (path === "/admin/api/sessions/delete") {
+      const id = String(body?.id ?? "");
+      const list = await loadCustomSessions(env);
+      const next = list.filter((s) => s.id !== id);
+      if (next.length === list.length) return json({ error: "只能刪除臨時場次" }, 400);
+      await saveCustomSessions(env, next);
+      return json({ ok: true });
+    }
+  }
+  return html(page("找不到頁面", '<h1>找不到頁面</h1><p><a href="/admin">回管理頁</a></p>'), 404);
+}
