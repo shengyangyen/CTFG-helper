@@ -264,13 +264,13 @@ function banterPage(cfg, usage, recentGroups) {
     .join("");
   return shell("群組抬槓", "banter", `
 <div class="card" id="banter-card">
-<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「你說說看」開 15 分鐘；開場<strong>隨機抽一種人格並先自我介紹</strong>，同 session 鎖定到水龍頭／逾時。N2 主動開聊本輪不做。時段為台北時間。</p>
+<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「上班」開 15 分鐘；@我＋「下班」手動結束。開場<strong>隨機抽一種人格並先自我介紹</strong>，同 session 鎖定到下班／逾時（逾時用該人格退場台詞）。N2 主動開聊本輪不做。時段為台北時間。</p>
 <label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
 <p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
 <p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
 <label>六種抬槓人格</label>
 <ul class="list" style="margin:8px 0 12px">${personaList}</ul>
-<label for="forcePersonaId">強制測試人格（選了之後，下次「你說說看」固定用該人格；測完請改回隨機）</label>
+<label for="forcePersonaId">強制測試人格（選了之後，下次「上班」固定用該人格；測完請改回隨機）</label>
 <select id="forcePersonaId">${personaOpts}</select>
 <label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
 <ul class="list" style="margin:8px 0 12px">${recentRows}</ul>

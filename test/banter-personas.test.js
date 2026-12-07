@@ -5,6 +5,7 @@ import {
   getPersonaById,
   listBanterPersonas,
   personaIntroMessage,
+  personaOutroMessage,
   personaSystemAddon,
   pickPersona,
 } from "../src/banter-personas.js";
@@ -39,5 +40,17 @@ describe("banter personas", () => {
     assert.match(personaIntroMessage(p), /阿碧/);
     assert.match(personaSystemAddon(p), /本段抬槓人格/);
     assert.match(personaSystemAddon(p), /阿碧/);
+  });
+
+  it("each persona has a distinct outro", () => {
+    const outros = BANTER_PERSONAS.map((p) => personaOutroMessage(p));
+    assert.equal(outros.length, 6);
+    assert.equal(new Set(outros).size, 6);
+    for (const line of outros) {
+      assert.ok(line.length > 4);
+      assert.notEqual(line, "我家水龍頭忘了關，要先離開了 掰掰");
+    }
+    assert.match(personaOutroMessage(getPersonaById("zhoudian")), /周顛告退/);
+    assert.equal(personaOutroMessage(null), "時間到，我先離開了 掰掰");
   });
 });
