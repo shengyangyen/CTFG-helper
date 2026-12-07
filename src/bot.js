@@ -1,6 +1,8 @@
 import { buildBanterReply } from "./banter.js";
+import { personaIntroMessage, pickPersona } from "./banter-personas.js";
 import {
   clearChatMode,
+  loadBanterConfig,
   markChatFarewellSent,
   rememberGroupId,
   resolveChatMode,
@@ -20,6 +22,7 @@ import {
   pointsInGroupMessage,
   pointsMessage,
   privacyNoticeMessage,
+  text,
   trainerRegisterMessage,
   upcomingMessage,
 } from "./messages.js";
@@ -131,10 +134,15 @@ export async function buildReply(event, env, now = new Date()) {
 
   if (!mentioned && !chatActive) return null;
 
-  // 開啟聊天模式（需 @）
+  // 開啟聊天模式（需 @）：隨機／強制抽人格 → 先自我介紹 → session 鎖定
   if (mentioned && isChatTrigger(content)) {
-    await startChatMode(env, groupId, now);
-    return withFarewell([chatModeStartedMessage()]);
+    const cfg = await loadBanterConfig(env);
+    const persona = pickPersona(cfg.forcePersonaId);
+    await startChatMode(env, groupId, now, { personaId: persona.id });
+    return withFarewell([
+      text(personaIntroMessage(persona)),
+      chatModeStartedMessage(),
+    ]);
   }
 
   // 關鍵字優先（聊天模式內免 @ 也可）
@@ -144,7 +152,8 @@ export async function buildReply(event, env, now = new Date()) {
   // 有 @ 或聊天模式中 → AI；白名單外靜默（有 @ 則給 help）
   if (mentioned || chatActive) {
     if (!content) return withFarewell(mentioned ? [helpMessage()] : null);
-    const banter = await buildBanterReply(env, { content, groupId }, now);
+    const personaId = chatActive ? chat.state?.personaId : undefined;
+    const banter = await buildBanterReply(env, { content, groupId, personaId }, now);
     if (banter) return withFarewell(banter);
     return withFarewell(mentioned ? [helpMessage()] : null);
   }

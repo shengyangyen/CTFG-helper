@@ -19,6 +19,8 @@ export function defaultBanterConfig() {
     warnRatio: DEFAULT_WARN_RATIO,
     // N2 定時主動開聊：本輪不做，開關預設關
     proactiveBanterEnabled: false,
+    /** Admin 強制測試人格 id；空＝開 session 時隨機 */
+    forcePersonaId: "",
     closedCount: 0,
     abuseCount: 0,
     updatedAt: null,
@@ -42,6 +44,7 @@ export async function loadBanterConfig(env) {
       warnRatio: typeof raw.warnRatio === "number" ? raw.warnRatio : DEFAULT_WARN_RATIO,
       killSwitch: Boolean(raw.killSwitch),
       proactiveBanterEnabled: Boolean(raw.proactiveBanterEnabled),
+      forcePersonaId: raw.forcePersonaId != null ? String(raw.forcePersonaId) : "",
       closedCount: Number(raw.closedCount) || 0,
       abuseCount: Number(raw.abuseCount) || 0,
     };
@@ -247,10 +250,19 @@ export async function getChatMode(env, groupId) {
   }
 }
 
-export async function startChatMode(env, groupId, now = new Date()) {
+/**
+ * @param {{ personaId?: string }} [opts]
+ */
+export async function startChatMode(env, groupId, now = new Date(), opts = {}) {
   const startedAt = now.getTime();
   const expiresAt = startedAt + CHAT_MODE_MS;
-  const state = { startedAt, expiresAt, farewellSent: false };
+  const personaId = opts.personaId != null ? String(opts.personaId) : "";
+  const state = {
+    startedAt,
+    expiresAt,
+    farewellSent: false,
+    ...(personaId ? { personaId } : {}),
+  };
   await env.SESSIONS_KV.put(chatKey(groupId), JSON.stringify(state), {
     expirationTtl: CHAT_MODE_KV_TTL_SEC,
   });

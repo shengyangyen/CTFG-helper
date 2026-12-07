@@ -16,6 +16,7 @@ import {
   saveBanterConfig,
   taipeiParts,
 } from "./banter-store.js";
+import { listBanterPersonas, getPersonaById } from "./banter-personas.js";
 import {
   BIRTHDAY_NAMES,
   FORMAL_GROUP_ID,
@@ -248,12 +249,29 @@ function banterPage(cfg, usage, recentGroups) {
   const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
   const allowText = esc((cfg.allowGroupIds || []).join("\n"));
   const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
+  const personas = listBanterPersonas();
+  const forceId = String(cfg.forcePersonaId || "");
+  const personaOpts = [`<option value="">（隨機）</option>`]
+    .concat(
+      personas.map(
+        (p) =>
+          `<option value="${esc(p.id)}"${forceId === p.id ? " selected" : ""}>${esc(p.name)} — ${esc(p.blurb)}</option>`,
+      ),
+    )
+    .join("");
+  const personaList = personas
+    .map((p) => `<li><div class="meta"><b>${esc(p.name)}</b>（<code>${esc(p.id)}</code>）<small>${esc(p.blurb)}</small></div></li>`)
+    .join("");
   return shell("群組抬槓", "banter", `
 <div class="card" id="banter-card">
-<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「你說說看」開 15 分鐘。N2 主動開聊本輪不做。時段為台北時間。</p>
+<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「你說說看」開 15 分鐘；開場<strong>隨機抽一種人格並先自我介紹</strong>，同 session 鎖定到水龍頭／逾時。N2 主動開聊本輪不做。時段為台北時間。</p>
 <label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
 <p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
 <p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
+<label>六種抬槓人格</label>
+<ul class="list" style="margin:8px 0 12px">${personaList}</ul>
+<label for="forcePersonaId">強制測試人格（選了之後，下次「你說說看」固定用該人格；測完請改回隨機）</label>
+<select id="forcePersonaId">${personaOpts}</select>
 <label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
 <ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
 <label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
@@ -292,14 +310,15 @@ document.getElementById('banter-save').onclick = async () => {
     end: row.querySelector('[data-k=end]').value,
   }));
   const allowGroupIds = document.getElementById('allowGroupIds').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+  const forcePersonaId = document.getElementById('forcePersonaId').value || '';
   try {
     const res = await fetch('/admin/api/banter', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds })
+      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds, forcePersonaId })
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '儲存失敗');
-    box.className = 'msg ok'; box.textContent = '已儲存抬槓設定。';
+    box.className = 'msg ok'; box.textContent = '已儲存抬槓設定' + (forcePersonaId ? '（強制人格：' + forcePersonaId + '）' : '（人格：隨機）') + '。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 <\/script>`);
@@ -631,8 +650,15 @@ export async function handleAdmin(request, env, url, now = new Date()) {
       if (Array.isArray(body.allowedReferenceUrls)) {
         next.allowedReferenceUrls = normalizeReferenceUrls(body.allowedReferenceUrls);
       }
+      if ("forcePersonaId" in body) {
+        const rawId = String(body.forcePersonaId || "").trim();
+        if (rawId && !getPersonaById(rawId)) {
+          return json({ error: "未知的人格 id" }, 400);
+        }
+        next.forcePersonaId = rawId;
+      }
       const saved = await saveBanterConfig(env, next);
-      return json({ ok: true, config: saved });
+      return json({ ok: true, config: saved, personas: listBanterPersonas() });
     }
     if (path === "/admin/api/banter/faq") {
       const rawItems = Array.isArray(body.items) ? body.items : [];
