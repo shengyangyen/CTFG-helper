@@ -1,4 +1,9 @@
 import { handleAdmin } from "./admin.js";
+import {
+  BIRTHDAY_ASSET_PATH,
+  runBirthdayOneshot,
+  serveBirthdayAsset,
+} from "./birthday-oneshot.js";
 import { handleEvents } from "./bot.js";
 import { handleCheckin } from "./checkin.js";
 import { renderLiffPage } from "./liff-page.js";
@@ -15,6 +20,13 @@ function json(obj, status = 200, extra = {}) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    // Cron：30 0 8 12 *（UTC）＝台北 12/8 08:30；邏輯內再閘日期／sent／kill
+    const work = runBirthdayOneshot(env, { force: false, dryRun: false });
+    if (ctx?.waitUntil) ctx.waitUntil(work);
+    else await work;
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     try {
@@ -69,6 +81,11 @@ export default {
           if (buf) return new Response(buf, { status: 200, headers });
         }
         return new Response("not found", { status: 404 });
+      }
+      if (url.pathname === BIRTHDAY_ASSET_PATH && request.method === "GET") {
+        const res = await serveBirthdayAsset(env);
+        if (res) return res;
+        return new Response("birthday asset not uploaded", { status: 404 });
       }
       if (url.pathname === "/health") return new Response("ok");
       return new Response("not found", { status: 404 });

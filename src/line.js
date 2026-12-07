@@ -35,6 +35,26 @@ export async function replyMessage(env, replyToken, messages) {
   }
   return res.ok;
 }
+
+/** Push to a user or group/room id. Counts against Messaging API push quota. */
+export async function pushMessage(env, to, messages) {
+  if (!env.LINE_CHANNEL_ACCESS_TOKEN) throw new HttpError(503, "缺少 LINE_CHANNEL_ACCESS_TOKEN");
+  if (!to) throw new HttpError(400, "缺少 push 目標");
+  const res = await fetch("https://api.line.me/v2/bot/message/push", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}`,
+    },
+    body: JSON.stringify({ to: String(to), messages: messages.slice(0, 5) }),
+  });
+  if (!res.ok) {
+    const text2 = await res.text().catch(() => "");
+    console.error("push 失敗", res.status, text2.slice(0, 300));
+    throw new HttpError(502, `LINE push 失敗（${res.status}）`);
+  }
+  return true;
+}
 export async function verifyIdToken(env, idToken) {
   if (!idToken) throw new HttpError(401, "缺少登入資訊，請從 LINE 內開啟簽到頁");
   const body = new URLSearchParams({ id_token: idToken, client_id: env.LINE_LOGIN_CHANNEL_ID || "" });

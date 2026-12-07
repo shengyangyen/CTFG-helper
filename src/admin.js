@@ -16,6 +16,15 @@ import {
   saveBanterConfig,
   taipeiParts,
 } from "./banter-store.js";
+import {
+  BIRTHDAY_NAMES,
+  FORMAL_GROUP_ID,
+  birthdayBlessingText,
+  birthdayImageUrl,
+  loadBirthdayOneshotState,
+  runBirthdayOneshot,
+  saveBirthdayOneshotState,
+} from "./birthday-oneshot.js";
 import { HttpError } from "./line.js";
 import { liffUrl } from "./messages.js";
 import { qrMatrix, qrSvg } from "./qr.js";
@@ -383,10 +392,22 @@ document.getElementById('refurl-save').onclick = async () => {
 <\/script>`);
 }
 
-function unknownPage(unknowns) {
+function unknownPage(unknowns, birthday) {
   const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
 <button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
+  const b = birthday || {};
+  const names = (b.names || BIRTHDAY_NAMES).join("、");
   return shell("未知問題／工具", "unknown", `
+<div class="card" id="birthday-card">
+<p class="sub" style="margin:0 0 8px"><b>一次性生日賀卡</b>（2026-12-08 08:30 台北 → 正式群）</p>
+<p class="sub">對象：${esc(names)}｜群組 <code>${esc(b.groupId || FORMAL_GROUP_ID)}</code></p>
+<p class="sub">狀態：enabled=${esc(String(b.enabled !== false))}｜killed=${esc(String(Boolean(b.killed)))}｜sent=${esc(String(Boolean(b.sent)))}${b.sentAt ? `｜sentAt=${esc(b.sentAt)}` : ""}${b.lastError ? `｜err=${esc(b.lastError)}` : ""}</p>
+<label><input type="checkbox" id="bday-killed" ${b.killed ? "checked" : ""}> 緊急取消（勾選＝Cron 不推播）</label>
+<label style="margin-top:8px"><input type="checkbox" id="bday-dry" ${b.dryRun ? "checked" : ""}> dryRun（只組訊息、不 push）</label>
+<button type="button" class="full" id="bday-save">儲存生日開關</button>
+<button type="button" class="gray" id="bday-preview" style="margin-top:10px;width:100%">預覽（dry-run，不推正式群）</button>
+<div id="bday-msg"></div>
+</div>
 <h2>未知問題（近 7 天）</h2>
 <ul class="list" id="unknown-list">${unknownRows}</ul>
 <div class="card" style="margin-top:16px">
@@ -395,6 +416,29 @@ function unknownPage(unknowns) {
 <div id="richmenu-msg"></div>
 </div>
 <script>
+document.getElementById('bday-save').onclick = async () => {
+  const box = document.getElementById('bday-msg');
+  try {
+    const res = await fetch('/admin/api/birthday-oneshot', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ killed: document.getElementById('bday-killed').checked, dryRun: document.getElementById('bday-dry').checked })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '儲存失敗');
+    box.className = 'msg ok'; box.textContent = '已儲存生日開關。';
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+document.getElementById('bday-preview').onclick = async () => {
+  const box = document.getElementById('bday-msg');
+  try {
+    const res = await fetch('/admin/api/birthday-oneshot/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || '預覽失敗');
+    box.className = 'msg ok';
+    box.textContent = 'dry-run OK\\n圖：' + (r.imageUrl || '') + '\\n\\n' + (r.text || '');
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+
 document.querySelectorAll('[data-unk]').forEach(btn => btn.addEventListener('click', async () => {
   const res = await fetch('/admin/api/banter/unknown/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: btn.dataset.unk }) });
   if (res.ok) location.reload(); else alert((await res.json()).error || '刪除失敗');
@@ -533,7 +577,8 @@ export async function handleAdmin(request, env, url, now = new Date()) {
   if (path === "/admin/unknown" && request.method === "GET") {
     const gate = await requireModuleAccess(request, env, "unknown", now.getTime());
     if (!gate.ok) return html(loginPage("", path), 401);
-    return html(unknownPage(await listUnknownQuestions(env, 50)));
+    const birthday = await loadBirthdayOneshotState(env);
+    return html(unknownPage(await listUnknownQuestions(env, 50), birthday));
   }
 
   if (path === "/admin/print" && request.method === "GET") {
@@ -604,6 +649,34 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     if (path === "/admin/api/banter/unknown/delete") {
       await deleteUnknownQuestion(env, String(body?.id ?? ""));
       return json({ ok: true });
+    }
+    if (path === "/admin/api/birthday-oneshot") {
+      const prev = await loadBirthdayOneshotState(env);
+      const next = await saveBirthdayOneshotState(env, {
+        ...prev,
+        killed: "killed" in body ? Boolean(body.killed) : prev.killed,
+        dryRun: "dryRun" in body ? Boolean(body.dryRun) : prev.dryRun,
+        enabled: "enabled" in body ? Boolean(body.enabled) : prev.enabled,
+        // 固定正式群與三人，避免 Admin 誤改
+        groupId: FORMAL_GROUP_ID,
+        names: [...BIRTHDAY_NAMES],
+      });
+      return json({ ok: true, state: next, previewText: birthdayBlessingText(next.names), imageUrl: birthdayImageUrl(env) });
+    }
+    if (path === "/admin/api/birthday-oneshot/preview") {
+      const result = await runBirthdayOneshot(env, { force: true, dryRun: true });
+      return json({
+        ok: Boolean(result.ok),
+        dryRun: true,
+        skipped: result.skipped || null,
+        groupId: result.groupId || FORMAL_GROUP_ID,
+        names: result.names || BIRTHDAY_NAMES,
+        imageUrl: result.imageUrl || birthdayImageUrl(env),
+        text: result.text || birthdayBlessingText(),
+        messageCount: result.messageCount || 2,
+        pushCalls: 0,
+        state: result.state || null,
+      });
     }
     if (path === "/admin/api/sessions") {
       const input = validateSession(body);

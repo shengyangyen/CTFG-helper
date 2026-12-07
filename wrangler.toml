@@ -21,10 +21,17 @@ BANTER_PROVIDER = "openai"
 binding = "SESSIONS_KV"
 id = "887a1461a7a847ffbec5b17b43f9903c"
 
+# 一次性生日：台北 2026-12-08 08:30 = UTC 00:30；程式內再閘年份／sent／kill
+[triggers]
+crons = ["30 0 8 12 *"]
+
 # ---------- staging（獨立 worker + 建議獨立 KV）----------
 [env.staging]
 name = "trainergroup-line-bot-staging"
 workers_dev = true
+
+[env.staging.triggers]
+crons = ["30 0 8 12 *"]
 
 [env.staging.vars]
 LIFF_ID = "2012811906-NKbXZJAt"
@@ -44,6 +51,9 @@ id = "c8085a03e929475ea78405c834847086"
 [env.production]
 name = "trainergroup-line-bot"
 workers_dev = true
+
+[env.production.triggers]
+crons = ["30 0 8 12 *"]
 
 [env.production.vars]
 LIFF_ID = "2012811906-NKbXZJAt"
