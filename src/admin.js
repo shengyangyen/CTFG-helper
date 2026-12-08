@@ -73,7 +73,7 @@ export const ADMIN_MODULES = [
     id: "references",
     path: "/admin/references",
     title: "允許參考網站",
-    hint: "https 白名單；空白＝禁止引用外部網頁",
+    hint: "官網＋講師個人頁（幹部逐一加 https）；空白＝禁止外部網頁",
     authEnvKey: "ADMIN_PAGE_REFERENCES_PASSWORD",
   },
   {
@@ -309,7 +309,7 @@ function faqPage(faqItems) {
   const faqJson = JSON.stringify(faqItems || []).replace(/</g, "\\u003c");
   return shell("協會知識庫 FAQ", "faq", `
 <div class="card" id="faq-card">
-<p class="sub" style="margin:0 0 12px">抬槓前依關鍵字／問題命中注入標準答。最多 200 條。不知就說不知；只准用 FAQ 與「允許參考網站」。</p>
+<p class="sub" style="margin:0 0 12px">抬槓前依關鍵字／問題命中注入標準答。最多 200 條。活動／地點為必知；可依課名適度行銷推測但須標明「細節以當場公告為準」。不知就說不知；禁止金額／個資；只准用 FAQ 與「允許參考網站」。</p>
 <script type="application/json" id="faq-init">${faqJson}</script>
 <div id="faq-list"></div>
 <button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
@@ -369,9 +369,9 @@ function referencesPage(cfg) {
   const refUrlText = esc((cfg.allowedReferenceUrls || []).join("\n"));
   return shell("允許參考網站", "references", `
 <div class="card" id="refurl-card">
-<p class="sub" style="margin:0 0 12px">與群組 groupId 白名單不同：這裡只管「能不能參考網頁」。一行一個 https。</p>
+<p class="sub" style="margin:0 0 12px">與群組 groupId 白名單不同：這裡只管「能不能參考網頁」。政策：協會網站 <b>trainergroup.org</b>，以及<strong>協會講師名單中的講師個人網頁</strong>（供學員問專長）。講師個人頁請幹部在此<strong>逐一加入 https</strong>，不要自動爬未知網域。預設常含官網／Accupass／Google Forms；一行一個 https。</p>
 <label for="allowedReferenceUrls">允許參考的網站</label>
-<textarea id="allowedReferenceUrls" class="plain" rows="6" placeholder="https://example.org/about">${refUrlText}</textarea>
+<textarea id="allowedReferenceUrls" class="plain" rows="8" placeholder="https://trainergroup.org/&#10;https://講師個人頁.example/">${refUrlText}</textarea>
 <button type="button" class="full" id="refurl-save">儲存允許參考網站</button>
 <div id="refurl-msg"></div>
 </div>
