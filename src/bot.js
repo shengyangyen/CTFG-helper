@@ -1,6 +1,13 @@
 import { buildBanterReply } from "./banter.js";
 import {
+  getPersonaById,
+  personaIntroMessage,
+  personaOutroMessage,
+  pickPersona,
+} from "./banter-personas.js";
+import {
   clearChatMode,
+  loadBanterConfig,
   markChatFarewellSent,
   rememberGroupId,
   resolveChatMode,
@@ -10,6 +17,7 @@ import { replyMessage } from "./line.js";
 import {
   calendarMessage,
   chatModeFarewellMessage,
+  chatModeManualEndIdleMessage,
   chatModeStartedMessage,
   checkinMessage,
   comingClassMessage,
@@ -20,6 +28,7 @@ import {
   pointsInGroupMessage,
   pointsMessage,
   privacyNoticeMessage,
+  text,
   trainerRegisterMessage,
   upcomingMessage,
 } from "./messages.js";
@@ -27,7 +36,8 @@ import { loadSessions } from "./sessions-util.js";
 import { getPoints } from "./sheet.js";
 
 const KEYWORDS = ["近期活動", "最近課程", "行事曆", "上課囉", "入會", "講師登記", "新會員", "簽到", "我的點數"];
-const CHAT_TRIGGER = "你說說看";
+const CHAT_START = "上班";
+const CHAT_END = "下班";
 
 export function mentionsBot(message) {
   return Boolean(message?.mention?.mentionees?.some((m) => m.isSelf === true));
@@ -49,9 +59,15 @@ export function oneOnOneKeywords(env) {
   return (env.ONE_ON_ONE_KEYWORDS ?? "我的點數,近期活動,入會,最近課程,新會員").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-function isChatTrigger(content) {
+function isExactPhrase(content, phrase) {
   const t = String(content || "").trim();
-  return t === CHAT_TRIGGER || t.startsWith(`${CHAT_TRIGGER}`) && t.replace(CHAT_TRIGGER, "").trim() === "";
+  return t === phrase || (t.startsWith(phrase) && t.replace(phrase, "").trim() === "");
+}
+
+function farewellForState(state) {
+  const persona = getPersonaById(state?.personaId);
+  const line = personaOutroMessage(persona, chatModeFarewellMessage().text);
+  return text(line);
 }
 
 async function keywordReply(kw, { inGroup, src, env, now }) {
@@ -119,22 +135,38 @@ export async function buildReply(event, env, now = new Date()) {
 
   const chat = await resolveChatMode(env, groupId, now);
   const pendingFarewell = Boolean(chat.expired && chat.state && !chat.state.farewellSent);
+  const timeoutFarewell = pendingFarewell ? farewellForState(chat.state) : null;
   if (pendingFarewell) {
     await markChatFarewellSent(env, groupId, chat.state);
     await clearChatMode(env, groupId);
-    // 純逾時＋沒 @：只回離開句（不 push）；有 @ 則離開句與本則回覆一併 reply
-    if (!mentioned) return [chatModeFarewellMessage()];
+    // 純逾時＋沒 @：只回該人格退場台詞（不 push）；有 @ 則退場句與本則回覆一併 reply
+    if (!mentioned) return [timeoutFarewell];
   }
 
   const chatActive = chat.active;
-  const withFarewell = (msgs) => (pendingFarewell ? [chatModeFarewellMessage(), ...(msgs || [])].slice(0, 5) : msgs);
+  const withFarewell = (msgs) => (pendingFarewell ? [timeoutFarewell, ...(msgs || [])].slice(0, 5) : msgs);
 
   if (!mentioned && !chatActive) return null;
 
-  // 開啟聊天模式（需 @）
-  if (mentioned && isChatTrigger(content)) {
-    await startChatMode(env, groupId, now);
-    return withFarewell([chatModeStartedMessage()]);
+  // 手動結束（需 @）：@我 下班
+  if (mentioned && isExactPhrase(content, CHAT_END)) {
+    if (chatActive) {
+      const endMsg = farewellForState(chat.state);
+      await clearChatMode(env, groupId);
+      return [endMsg];
+    }
+    return withFarewell([chatModeManualEndIdleMessage()]);
+  }
+
+  // 開啟聊天模式（需 @）：@我 上班 → 隨機／強制抽人格 → 先自我介紹 → session 鎖定
+  if (mentioned && isExactPhrase(content, CHAT_START)) {
+    const cfg = await loadBanterConfig(env);
+    const persona = pickPersona(cfg.forcePersonaId);
+    await startChatMode(env, groupId, now, { personaId: persona.id });
+    return withFarewell([
+      text(personaIntroMessage(persona)),
+      chatModeStartedMessage(),
+    ]);
   }
 
   // 關鍵字優先（聊天模式內免 @ 也可）
@@ -144,7 +176,8 @@ export async function buildReply(event, env, now = new Date()) {
   // 有 @ 或聊天模式中 → AI；白名單外靜默（有 @ 則給 help）
   if (mentioned || chatActive) {
     if (!content) return withFarewell(mentioned ? [helpMessage()] : null);
-    const banter = await buildBanterReply(env, { content, groupId }, now);
+    const personaId = chatActive ? chat.state?.personaId : undefined;
+    const banter = await buildBanterReply(env, { content, groupId, personaId }, now);
     if (banter) return withFarewell(banter);
     return withFarewell(mentioned ? [helpMessage()] : null);
   }

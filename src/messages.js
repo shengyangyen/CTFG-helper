@@ -118,7 +118,7 @@ ${BOT_MENTION} 入會
 ${BOT_MENTION} 講師登記
 ${BOT_MENTION} 新會員
 
-想聊天可打：${BOT_MENTION} 你說說看（約 15 分鐘內大家可免再 @）
+想聊天可打：${BOT_MENTION} 上班（約 15 分鐘內大家可免再 @；要結束打 ${BOT_MENTION} 下班）
 
 查點數請私訊官方帳號，輸入「我的點數」。`);
 }
@@ -130,7 +130,7 @@ export function privacyNoticeMessage() {
 被 @ 到的內容，可能會送到外部 AI 服務產生回覆。
 如果希望我不要讀：請不要 @ 我，或請幹部把我移出群組／關閉群組客服。
 （查點數請私訊我並輸入「我的點數」。）
-（進聊天模式可打：@我 你說說看——約 15 分鐘內大家可免再 @。）`);
+（進聊天模式：@我 上班；結束：@我 下班——約 15 分鐘內大家可免再 @。）`);
 }
 
 export function joinGroupMessage() {
@@ -138,11 +138,16 @@ export function joinGroupMessage() {
 }
 
 export function chatModeStartedMessage() {
-  return text("好，那我就待在這陪你們聊～大約 15 分鐘內大家可以直接跟我說話，不必再 @。時間到我會先閃人。");
+  return text("好，那我就待在這陪你們聊～大約 15 分鐘內大家可以直接跟我說話，不必再 @。時間到我會先閃人；要提早結束可 @我 下班。");
 }
 
+/** 無人格鎖定時的退場預設（逾時通常走人格 outro） */
 export function chatModeFarewellMessage() {
-  return text("我家水龍頭忘了關，要先離開了 掰掰");
+  return text("時間到，我先離開了 掰掰");
+}
+
+export function chatModeManualEndIdleMessage() {
+  return text("目前沒在聊天模式喔。要開聊請 @我 上班。");
 }
 
 export function offlineHoursMessage(windowsLabel) {
