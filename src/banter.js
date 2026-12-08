@@ -4,6 +4,7 @@
  */
 
 import { buildKnowledgeContext } from "./banter-knowledge.js";
+import { getPersonaById, personaSystemAddon } from "./banter-personas.js";
 import {
   MONTHLY_BUDGET_TWD,
   bumpAbuseCount,
@@ -61,7 +62,7 @@ function looksUnknown(reply) {
   return /我(不太|不)確定|不清楚|不知道|找不到|建議(直接)?(問|找)幹部|無法回答/.test(t);
 }
 
-function systemPrompt(publicDigest, knowledgeBlock = "") {
+function systemPrompt(publicDigest, knowledgeBlock = "", personaAddon = "") {
   return `你是「中華益師益友協會」官方帳號機器人，用台灣口語繁體中文回覆，可以輕鬆抬槓、有個性，但保持友善。
 
 只能輸出純文字，禁止自稱會畫圖、開工具、多步代理或執行程式。
@@ -70,6 +71,8 @@ function systemPrompt(publicDigest, knowledgeBlock = "") {
 可依課名適度推測內容作行銷介紹，但必須明講「這是行銷推測／氣氛介紹，細節以當場公告為準」；不可捏造金額、名額、折扣、個資或未公告承諾。
 不可：金額細節、會籍細節、個資、簽到／會員資料、替幹部做決定、亂承諾優惠或名額；禁止引用未列在白名單的網址或編造網頁內容。
 不知道就坦白說不知並請對方找幹部；時間地點以公開活動摘要／該場公告為準，不要硬編場次。
+
+${personaAddon || ""}
 
 以下是目前公開活動摘要（可能不完整，僅供參考）：
 ${publicDigest || "（暫無）"}
@@ -178,9 +181,10 @@ async function callProvider(env, payload) {
 
 /**
  * Gate + AI reply for group banter.
+ * @param {{ content: string, groupId?: string, personaId?: string }} args
  * @returns {Promise<object[]|null>} LINE messages or null (silent)
  */
-export async function buildBanterReply(env, { content, groupId }, now = new Date()) {
+export async function buildBanterReply(env, { content, groupId, personaId }, now = new Date()) {
   const cfg = await loadBanterConfig(env);
   const q = String(content || "").trim();
   if (!q) return null;
@@ -212,8 +216,9 @@ export async function buildBanterReply(env, { content, groupId }, now = new Date
   try {
     const digest = await publicDigest(env, now);
     const knowledge = await buildKnowledgeContext(env, q, { fetchPages: true });
+    const personaAddon = personaId ? personaSystemAddon(getPersonaById(personaId)) : "";
     const result = await callProvider(env, {
-      system: systemPrompt(digest, knowledge.block),
+      system: systemPrompt(digest, knowledge.block, personaAddon),
       user: q.slice(0, 1000),
     });
     await recordUsage(

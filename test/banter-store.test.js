@@ -58,6 +58,8 @@ describe("usage + abuse", () => {
 describe("messages", () => {
   it("privacy + farewell locked copy", () => {
     assert.match(privacyNoticeMessage().text, /只有你們「@我」/);
-    assert.equal(chatModeFarewellMessage().text, "我家水龍頭忘了關，要先離開了 掰掰");
+    assert.equal(chatModeFarewellMessage().text, "時間到，我先離開了 掰掰");
+    assert.match(privacyNoticeMessage().text, /@我 上班/);
+    assert.match(privacyNoticeMessage().text, /@我 下班/);
   });
 });
