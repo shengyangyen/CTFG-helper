@@ -1,0 +1,172 @@
+import { buildBanterReply } from "./banter.js";
+import {
+  clearChatMode,
+  markChatFarewellSent,
+  rememberGroupId,
+  resolveChatMode,
+  startChatMode,
+} from "./banter-store.js";
+import { replyMessage } from "./line.js";
+import {
+  calendarMessage,
+  chatModeFarewellMessage,
+  chatModeStartedMessage,
+  checkinMessage,
+  comingClassMessage,
+  helpMessage,
+  joinMessage,
+  memberFormMessage,
+  nextCourseMessage,
+  pointsInGroupMessage,
+  pointsMessage,
+  privacyNoticeMessage,
+  trainerRegisterMessage,
+  upcomingMessage,
+} from "./messages.js";
+import { loadSessions } from "./sessions-util.js";
+import { getPoints } from "./sheet.js";
+
+const KEYWORDS = ["近期活動", "最近課程", "行事曆", "上課囉", "入會", "講師登記", "新會員", "簽到", "我的點數"];
+const CHAT_TRIGGER = "你說說看";
+
+export function mentionsBot(message) {
+  return Boolean(message?.mention?.mentionees?.some((m) => m.isSelf === true));
+}
+
+export function stripMentions(message) {
+  let t = message.text || "";
+  const ms = [...message.mention?.mentionees || []].sort((a, b) => b.index - a.index);
+  for (const m of ms) t = t.slice(0, m.index) + t.slice(m.index + m.length);
+  return t.trim();
+}
+
+export function matchKeyword(t) {
+  const sorted = [...KEYWORDS].sort((a, b) => b.length - a.length);
+  return sorted.find((k) => t.includes(k)) || null;
+}
+
+export function oneOnOneKeywords(env) {
+  return (env.ONE_ON_ONE_KEYWORDS ?? "我的點數,近期活動,入會,最近課程,新會員").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function isChatTrigger(content) {
+  const t = String(content || "").trim();
+  return t === CHAT_TRIGGER || t.startsWith(`${CHAT_TRIGGER}`) && t.replace(CHAT_TRIGGER, "").trim() === "";
+}
+
+async function keywordReply(kw, { inGroup, src, env, now }) {
+  switch (kw) {
+    case "近期活動":
+      return upcomingMessage(await loadSessions(env), now, env);
+    case "行事曆":
+      return calendarMessage(await loadSessions(env), now, env);
+    case "上課囉":
+      return comingClassMessage(await loadSessions(env), now, env);
+    case "最近課程":
+      return inGroup ? [helpMessage()] : nextCourseMessage(await loadSessions(env), now, env);
+    case "入會":
+      return [joinMessage({ detailed: !inGroup })];
+    case "講師登記":
+      return [trainerRegisterMessage()];
+    case "新會員":
+      return [memberFormMessage(env)];
+    case "簽到":
+      return [checkinMessage(env, await loadSessions(env), now)];
+    case "我的點數": {
+      if (inGroup) return [pointsInGroupMessage()];
+      if (!src.userId) return [pointsMessage(null)];
+      try {
+        const r = await getPoints(env, src.userId);
+        return [pointsMessage(r, r.name)];
+      } catch (e) {
+        console.error("查點數失敗", e.message);
+        return [{ type: "text", text: "點數暫時查不到，請稍後再試。" }];
+      }
+    }
+    default:
+      return null;
+  }
+}
+
+export async function buildReply(event, env, now = new Date()) {
+  const src = event.source || {};
+  const inGroup = src.type === "group" || src.type === "room";
+  const groupId = inGroup ? (src.groupId || src.roomId || null) : null;
+
+  if (inGroup && groupId) {
+    // 不 await 失敗阻擋主流程；錯誤只打 log
+    rememberGroupId(env, groupId, now).catch((e) => console.error("記住 groupId 失敗", e.message));
+  }
+
+  if (event.type === "join" || event.type === "memberJoined") {
+    return env.GROUP_JOIN_GREETING === "false" ? null : [privacyNoticeMessage()];
+  }
+
+  if (event.type !== "message" || event.message?.type !== "text") return null;
+  if (event.deliveryContext?.isRedelivery) return null;
+
+  // —— 私訊：維持原關鍵字路徑，不開 AI ——
+  if (!inGroup) {
+    const content = (event.message.text || "").trim();
+    const kw = matchKeyword(content);
+    if (!kw || !oneOnOneKeywords(env).includes(kw)) return null;
+    return keywordReply(kw, { inGroup: false, src, env, now });
+  }
+
+  // —— 群組 ——
+  const mentioned = mentionsBot(event.message);
+  const content = mentioned ? stripMentions(event.message) : (event.message.text || "").trim();
+
+  const chat = await resolveChatMode(env, groupId, now);
+  const pendingFarewell = Boolean(chat.expired && chat.state && !chat.state.farewellSent);
+  if (pendingFarewell) {
+    await markChatFarewellSent(env, groupId, chat.state);
+    await clearChatMode(env, groupId);
+    // 純逾時＋沒 @：只回離開句（不 push）；有 @ 則離開句與本則回覆一併 reply
+    if (!mentioned) return [chatModeFarewellMessage()];
+  }
+
+  const chatActive = chat.active;
+  const withFarewell = (msgs) => (pendingFarewell ? [chatModeFarewellMessage(), ...(msgs || [])].slice(0, 5) : msgs);
+
+  if (!mentioned && !chatActive) return null;
+
+  // 開啟聊天模式（需 @）
+  if (mentioned && isChatTrigger(content)) {
+    await startChatMode(env, groupId, now);
+    return withFarewell([chatModeStartedMessage()]);
+  }
+
+  // 關鍵字優先（聊天模式內免 @ 也可）
+  const kw = matchKeyword(content);
+  if (kw) return withFarewell(await keywordReply(kw, { inGroup: true, src, env, now }));
+
+  // 有 @ 或聊天模式中 → AI；白名單外靜默（有 @ 則給 help）
+  if (mentioned || chatActive) {
+    if (!content) return withFarewell(mentioned ? [helpMessage()] : null);
+    const banter = await buildBanterReply(env, { content, groupId }, now);
+    if (banter) return withFarewell(banter);
+    return withFarewell(mentioned ? [helpMessage()] : null);
+  }
+
+  return null;
+}
+
+export async function handleEvents(events, env, now = new Date()) {
+  const results = [];
+  for (const ev of events || []) {
+    try {
+      const messages = await buildReply(ev, env, now);
+      if (messages && ev.replyToken) {
+        await replyMessage(env, ev.replyToken, messages);
+        results.push({ eventId: ev.webhookEventId, replied: true });
+      } else {
+        results.push({ eventId: ev.webhookEventId, replied: false });
+      }
+    } catch (e) {
+      console.error("處理事件失敗", e.message);
+      results.push({ eventId: ev.webhookEventId, replied: false, error: true });
+    }
+  }
+  return results;
+}

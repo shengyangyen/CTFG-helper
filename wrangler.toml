@@ -1,0 +1,69 @@
+name = "trainergroup-line-bot"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# 預設（local / 未指定 --env）對齊正式帳號名稱，但本輪請用 staging 部署，勿直接上 production。
+[vars]
+LIFF_ID = "2012811906-NKbXZJAt"
+LINE_LOGIN_CHANNEL_ID = "2012811906"
+ONE_ON_ONE_KEYWORDS = "我的點數,近期活動,入會,最近課程,新會員"
+GROUP_JOIN_GREETING = "true"
+CHECKIN_REQUIRE_SESSION_DAY = "false"
+PUBLIC_BASE_URL = "https://trainergroup-line-bot.trainergroup.workers.dev"
+BANTER_PROVIDER = "openai"
+
+# Secrets（勿 commit；用 wrangler secret put）:
+# LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN, SHEET_WEBAPP_URL, SHEET_SHARED_SECRET,
+# ADMIN_PASSWORD, OPENAI_API_KEY, GEMINI_API_KEY（可選）
+
+[[kv_namespaces]]
+binding = "SESSIONS_KV"
+id = "887a1461a7a847ffbec5b17b43f9903c"
+
+# 一次性生日：台北 2026-12-08 08:30 = UTC 00:30；程式內再閘年份／sent／kill
+[triggers]
+crons = ["30 0 8 12 *"]
+
+# ---------- staging（獨立 worker + 建議獨立 KV）----------
+[env.staging]
+name = "trainergroup-line-bot-staging"
+workers_dev = true
+
+[env.staging.triggers]
+crons = ["30 0 8 12 *"]
+
+[env.staging.vars]
+LIFF_ID = "2012811906-NKbXZJAt"
+LINE_LOGIN_CHANNEL_ID = "2012811906"
+ONE_ON_ONE_KEYWORDS = "我的點數,近期活動,入會,最近課程,新會員"
+GROUP_JOIN_GREETING = "true"
+CHECKIN_REQUIRE_SESSION_DAY = "false"
+PUBLIC_BASE_URL = "https://trainergroup-line-bot-staging.trainergroup.workers.dev"
+BANTER_PROVIDER = "openai"
+
+# 部署時若 staging KV 已建立會寫入 id；建立前可先用 preview_id / 部署腳本建立
+[[env.staging.kv_namespaces]]
+binding = "SESSIONS_KV"
+id = "c8085a03e929475ea78405c834847086"
+
+# ---------- production（對齊線上 #16 帳號；需核准再 deploy）----------
+[env.production]
+name = "trainergroup-line-bot"
+workers_dev = true
+
+[env.production.triggers]
+crons = ["30 0 8 12 *"]
+
+[env.production.vars]
+LIFF_ID = "2012811906-NKbXZJAt"
+LINE_LOGIN_CHANNEL_ID = "2012811906"
+ONE_ON_ONE_KEYWORDS = "我的點數,近期活動,入會,最近課程,新會員"
+GROUP_JOIN_GREETING = "true"
+CHECKIN_REQUIRE_SESSION_DAY = "false"
+PUBLIC_BASE_URL = "https://trainergroup-line-bot.trainergroup.workers.dev"
+BANTER_PROVIDER = "openai"
+
+[[env.production.kv_namespaces]]
+binding = "SESSIONS_KV"
+id = "887a1461a7a847ffbec5b17b43f9903c"

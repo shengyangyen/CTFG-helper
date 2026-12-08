@@ -1,0 +1,25 @@
+{
+  "name": "ctfg-helper",
+  "version": "0.2.0",
+  "private": true,
+  "description": "中華益師益友協會 LINE Bot（Cloudflare Worker）",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:production": "wrangler deploy --env production",
+    "tail:staging": "wrangler tail --env staging",
+    "secret:staging": "wrangler secret put --env staging",
+    "test:unit": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "wrangler": "^4.50.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,1 +1,58 @@
-# CTFG-helper
+# CTFG-helper（中華益師益友協會 LINE Bot）
+
+Cloudflare Worker：簽到／會員／關鍵字回覆＋群組抬槓客服（試辦）。
+
+線上正式版歷史錨點：Worker `trainergroup-line-bot` **version #16**（2026-12-05）。
+
+## 本輪功能（staging 先測）
+
+- `@機器人 你說說看` → 該群 **聊天模式 15 分鐘**（多人免 @）；逾時回「我家水龍頭忘了關，要先離開了 掰掰」
+- 群組 AI：時段 `windows[]`、一鍵 `killSwitch`、`allowGroupIds`、月用量 300 TWD、「請先付薪水」
+- 進群／`memberJoined` 隱私告知；未知問題進 KV（TTL 7 天）；Admin 可看／刪
+- **不做** N2 定時主動開聊（`proactiveBanterEnabled` 固定 false）
+
+## 開發
+
+```bash
+npm install
+cp .env.example .dev.vars   # 填 secrets，勿 commit
+npm run dev
+npm run test:unit
+```
+
+## Staging 部署
+
+```bash
+# 建立獨立 KV 後把 id 填進 wrangler.toml env.staging
+npx wrangler kv namespace create trainergroup-line-bot-staging-sessions
+npm run deploy:staging
+
+# secrets（逐個）
+npx wrangler secret put LINE_CHANNEL_SECRET --env staging
+npx wrangler secret put LINE_CHANNEL_ACCESS_TOKEN --env staging
+npx wrangler secret put SHEET_WEBAPP_URL --env staging
+npx wrangler secret put SHEET_SHARED_SECRET --env staging
+npx wrangler secret put ADMIN_PASSWORD --env staging
+npx wrangler secret put OPENAI_API_KEY --env staging
+```
+
+Staging URL 預期：`https://trainergroup-line-bot-staging.trainergroup.workers.dev`
+
+## Admin 開關
+
+`/admin` 登入後「群組抬槓客服」：
+
+- 一鍵關閉、多段時段、白名單 groupId
+- 本月用量／未知問題列表（7 天）
+
+## Rollback 到 #16
+
+1. Admin 勾一鍵關閉（立刻停 AI）
+2. Cloudflare Dashboard → Workers → `trainergroup-line-bot` → Deployments → 部署 version **#16**（`8cf77c5f-febc-45c8-a135-cf921f98fa0a`）
+3. 可選：輪替 `OPENAI_API_KEY`；刪 KV `banter:*`
+
+**不要**在未核准時對 production 跑 `deploy:production`。
+
+## 還原來源
+
+原始碼自 CF Worker content/v2（#16 bundle）依 `// src/*` 切回多檔，再補抬槓模組。
