@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  CHANNELS,
+  DEFAULT_BUDGET_YEAR,
+  SYSTEM_CUTOFF,
+  TXN_STATUS,
+  budgetProgress,
+  countsTowardTotal,
+  isCorrectionTxn,
+  isHistoricalTxn,
+  matchLineToTxn,
+  normalizeDue,
+  normalizeImportBatch,
+  normalizeImportLine,
+  normalizeTxnInput,
+  seedAccounts2027,
+} from "../src/accounting-store.js";
+
+describe("accounting seed 2027", () => {
+  it("maps PDF general budget totals", () => {
+    const accounts = seedAccounts2027();
+    const income = accounts.filter((a) => a.kind === "income");
+    const expense = accounts.filter((a) => a.kind === "expense");
+    const sum = (xs) => xs.reduce((s, a) => s + a.budgetAmount, 0);
+    assert.equal(sum(income), 151900);
+    assert.equal(sum(expense), 150648);
+    assert.ok(income.some((a) => a.name.includes("常年會費－一般")));
+    assert.ok(expense.some((a) => a.moiCategory === "業務費"));
+  });
+});
+
+describe("txn rules", () => {
+  it("only appropriated/paid count toward total", () => {
+    assert.equal(countsTowardTotal(TXN_STATUS.pending), false);
+    assert.equal(countsTowardTotal(TXN_STATUS.rejected), false);
+    assert.equal(countsTowardTotal(TXN_STATUS.appropriated), true);
+    assert.equal(countsTowardTotal(TXN_STATUS.paid), true);
+  });
+
+  it("requires party+channel for income", () => {
+    assert.throws(
+      () => normalizeTxnInput({ type: "income", accountId: "a1", amount: 100 }),
+      /管道/,
+    );
+    assert.throws(
+      () =>
+        normalizeTxnInput({
+          type: "income",
+          accountId: "a1",
+          amount: 100,
+          channel: CHANNELS.cash,
+        }),
+      /對象/,
+    );
+    const t = normalizeTxnInput({
+      type: "income",
+      accountId: "a1",
+      amount: 100,
+      channel: CHANNELS.transfer,
+      partyName: "王小明",
+      partyType: "member",
+    });
+    assert.equal(t.partyName, "王小明");
+    assert.equal(t.channel, "transfer");
+  });
+
+  it("reserves correction flag", () => {
+    const t = normalizeTxnInput({
+      type: "expense",
+      accountId: "e1",
+      amount: 500,
+      purchaseItem: "漏登網域",
+      isCorrection: true,
+      correctionNote: "銀行有出、系統無",
+    });
+    assert.equal(t.isCorrection, true);
+    assert.equal(t.correctionNote, "銀行有出、系統無");
+    assert.equal(isCorrectionTxn(t), true);
+  });
+
+  it("marks pre-cutoff as historical", () => {
+    assert.equal(isHistoricalTxn({ effectiveAt: "2026-12-31" }), true);
+    assert.equal(isHistoricalTxn({ effectiveAt: SYSTEM_CUTOFF }), false);
+    assert.equal(isHistoricalTxn({ isOpeningBalance: true, effectiveAt: "2027-06-01" }), true);
+  });
+});
+
+describe("dues + import skeleton", () => {
+  it("flags investigate when received != expected", () => {
+    const d = normalizeDue({
+      memberName: "測試",
+      expectedAmount: 2500,
+      receivedAmount: 2000,
+    });
+    assert.equal(d.diff, 500);
+    assert.equal(d.status, "investigate");
+  });
+
+  it("import batch defaults to pending parse", () => {
+    const b = normalizeImportBatch({ source: "bank", filename: "x.csv" });
+    assert.equal(b.parseStatus, "pending");
+    assert.equal(b.source, "bank");
+    const line = normalizeImportLine({ batchId: b.id, amount: 100, txnDate: "2026-11-01", description: "轉入" });
+    assert.equal(line.status, "unmatched");
+    assert.ok(line.raw);
+  });
+
+  it("match line to correction txn", () => {
+    const line = normalizeImportLine({ batchId: "b1", amount: 336, description: "網域" });
+    const txn = normalizeTxnInput({
+      type: "expense",
+      accountId: "e",
+      amount: 336,
+      isCorrection: true,
+      correctionNote: "補登",
+    });
+    const { line: L, txn: T } = matchLineToTxn(line, txn);
+    assert.equal(L.status, "matched");
+    assert.equal(L.matchedTxnId, txn.id);
+    assert.equal(T.matchId, line.id);
+  });
+});
+
+describe("budget progress", () => {
+  it("skips opening balance from year actual", () => {
+    const accounts = seedAccounts2027().slice(0, 1);
+    const acc = accounts[0];
+    const txns = [
+      normalizeTxnInput({
+        type: "income",
+        accountId: acc.id,
+        amount: 1000,
+        channel: "cash",
+        partyName: "開帳",
+        isOpeningBalance: true,
+        status: TXN_STATUS.paid,
+      }),
+      normalizeTxnInput({
+        type: "income",
+        accountId: acc.id,
+        amount: 500,
+        channel: "cash",
+        partyName: "新收",
+        status: TXN_STATUS.paid,
+      }),
+    ];
+    // force year
+    txns.forEach((t) => {
+      t.year = DEFAULT_BUDGET_YEAR;
+    });
+    const p = budgetProgress(accounts, txns);
+    const row = p.rows.find((r) => r.id === acc.id);
+    assert.equal(row.actual, 500);
+  });
+});

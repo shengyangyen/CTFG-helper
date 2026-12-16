@@ -1,3 +1,4 @@
+import { handleAccounting } from "./accounting.js";
 import { handleAdmin } from "./admin.js";
 import {
   BIRTHDAY_ASSET_PATH,
@@ -62,6 +63,9 @@ export default {
       }
       if (url.pathname === "/api/sessions" && request.method === "GET") {
         return json((await loadSessions(env)).map(({ id, name, date, speaker }) => ({ id, name, date, speaker })));
+      }
+      if (url.pathname === "/accounting" || url.pathname.startsWith("/accounting/")) {
+        return await handleAccounting(request, env, url);
       }
       if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
         return await handleAdmin(request, env, url);

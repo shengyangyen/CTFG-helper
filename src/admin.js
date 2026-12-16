@@ -193,8 +193,10 @@ function indexPage() {
   const links = ADMIN_MODULES.map((m) =>
     `<a class="mod-link" href="${m.path}"><b>${esc(m.title)}</b><span>${esc(m.hint)}</span></a>`,
   ).join("");
-  return shell("管理目錄", null, `<div class="mod-grid">${links}</div>
-<p class="sub" style="margin-top:16px">各模組為獨立子頁，方便之後依幹部開放與加密碼。</p>`);
+  return shell("管理目錄", null, `<div class="mod-grid">${links}
+<a class="mod-link" href="/accounting"><b>協會帳務系統</b><span>獨立帳務區：收支、審核、會費／銀行對帳、預算儀表（另帳登入）</span></a>
+</div>
+<p class="sub" style="margin-top:16px">各模組為獨立子頁，方便之後依幹部開放與加密碼。帳務系統與本區密碼分開。</p>`);
 }
 
 function checkinPage(sessions, today) {

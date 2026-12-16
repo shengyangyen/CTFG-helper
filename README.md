@@ -45,6 +45,14 @@ Staging URL 預期：`https://trainergroup-line-bot-staging.trainergroup.workers
 - 一鍵關閉、多段時段、白名單 groupId
 - 本月用量／未知問題列表（7 天）
 
+## 協會帳務系統（獨立區）
+
+- 入口：`/admin` 目錄按鈕，或直連 `/accounting`
+- 與 LINE webhook／`ADMIN_PASSWORD` cookie **分開**；帳密＋角色（Admin／理事長／財務／經手人可重疊）
+- 資料：`SESSIONS_KV` 鍵前綴 `acct:*`；憑證亦存 KV（小於約 4.5MB）
+- **開第一位 Admin**：無帳號時開 `/accounting` → bootstrap 表單，密鑰＝`ACCOUNTING_BOOTSTRAP_SECRET` 或既有 `ADMIN_PASSWORD`
+- 含 2027 預算種子、審核流、會費對帳／銀行明細骨架、**補正／補登**標記（匯入解析二期）
+
 ## Rollback 到 #16
 
 1. Admin 勾一鍵關閉（立刻停 AI）
