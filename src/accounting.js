@@ -214,13 +214,13 @@ ${error ? `<div class="msg err">${esc(error)}</div>` : ""}
   }
   return page(
     "帳務登入",
-    `<h1>協會帳務系統</h1><p class="sub">中華益師益友協會｜獨立於 LINE Bot 管理區</p>
+    `<h1>協會帳務系統</h1><p class="sub">中華益師益友協會｜與 LINE Bot 管理區完全分開</p>
 <form class="card" method="post" action="/accounting/login">
 <label>帳號</label><input name="username" required autocomplete="username" autofocus>
 <label>密碼</label><input name="password" type="password" required autocomplete="current-password">
 <button class="full" type="submit">登入</button>
 ${error ? `<div class="msg err">${esc(error)}</div>` : ""}
-<p class="sub" style="margin-top:14px">帳號由 Admin 手動開立。第一位 Admin 請走 bootstrap。</p>
+<p class="sub" style="margin-top:14px">帳號由帳務 Admin 手動開立。第一位 Admin 請走 bootstrap。<br><a href="/">← 回系統入口</a>（LINE 管理在另一區塊）</p>
 </form>`,
   );
 }
