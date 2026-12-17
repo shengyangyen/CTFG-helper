@@ -12,14 +12,41 @@ import { HttpError, isHttpError, verifySignature } from "./line.js";
 import { handleMemberGet, handleMemberSubmit } from "./member.js";
 import { renderMemberPage } from "./member-page.js";
 import { renderPortalPage } from "./portal.js";
-import { getPoints } from "./sheet.js";
+import { getPoints, recordCheckin } from "./sheet.js";
 import { loadSessions } from "./sessions-util.js";
+
+/** 部署指紋：用來確認手機打到的是這版 Worker，不是舊 host／cache */
+const CTFG_BUILD = "checkin-41";
 
 function json(obj, status = 200, extra = {}) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...extra },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-CTFG-Build": CTFG_BUILD,
+      ...extra,
+    },
   });
+}
+
+function html(body, status = 200, extra = {}) {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-CTFG-Build": CTFG_BUILD,
+      ...extra,
+    },
+  });
+}
+
+function requireDiagToken(request, env) {
+  const token = request.headers.get("x-manual-push-token") || "";
+  if (!env.MANUAL_PUSH_TOKEN || token !== env.MANUAL_PUSH_TOKEN) {
+    throw new HttpError(403, "forbidden");
+  }
 }
 
 export default {
@@ -49,30 +76,80 @@ export default {
         return new Response("ok");
       }
       if (url.pathname === "/liff" && request.method === "GET") {
-        return new Response(renderLiffPage(env, await loadSessions(env)), {
-          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
-        });
+        return html(renderLiffPage(env, await loadSessions(env)));
       }
       if ((url.pathname === "/liff/member" || url.pathname === "/liff/member/") && request.method === "GET") {
-        return new Response(renderMemberPage(env), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+        return html(renderMemberPage(env));
       }
       if (url.pathname === "/api/member/get" && request.method === "POST") {
-        return json(await handleMemberGet(request, env), 200, { "Cache-Control": "no-store" });
+        return json(await handleMemberGet(request, env));
       }
       if (url.pathname === "/api/member" && request.method === "POST") {
-        return json(await handleMemberSubmit(request, env), 200, { "Cache-Control": "no-store" });
+        return json(await handleMemberSubmit(request, env));
       }
       if (url.pathname === "/api/checkin" && request.method === "POST") {
+        // 強制錯誤（僅 diag token）：證明 catch 不再回「系統忙碌」
+        if (url.searchParams.get("forceError") === "1") {
+          requireDiagToken(request, env);
+          throw new Error("forced-checkin-error-for-diag");
+        }
         return json(await handleCheckin(request, env));
       }
-      // 營運診斷：驗證試算表鏈（需 MANUAL_PUSH_TOKEN），勿對外公開
+      // 營運診斷：驗證試算表／LIFF endpoint（需 MANUAL_PUSH_TOKEN）
       if (url.pathname === "/api/diag/sheet" && request.method === "POST") {
-        const token = request.headers.get("x-manual-push-token") || "";
-        if (!env.MANUAL_PUSH_TOKEN || token !== env.MANUAL_PUSH_TOKEN) {
-          return json({ error: "forbidden" }, 403);
+        requireDiagToken(request, env);
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const action = String(body.action || "points");
+        if (action === "checkin") {
+          const data = await recordCheckin(env, {
+            timestamp: new Date().toISOString(),
+            sessionId: "diag",
+            sessionName: "diag",
+            sessionDate: "2099-01-01",
+            name: "diag",
+            phone3: "",
+            userId: "diag",
+            displayName: "diag",
+            role: "單場",
+          });
+          return json({ ok: true, action: "checkin", build: CTFG_BUILD, host: url.host, data });
         }
         const data = await getPoints(env, "diag");
-        return json({ ok: true, action: "points", data });
+        return json({ ok: true, action: "points", build: CTFG_BUILD, host: url.host, data });
+      }
+      if (url.pathname === "/api/diag/liff" && request.method === "GET") {
+        requireDiagToken(request, env);
+        const token = env.LINE_CHANNEL_ACCESS_TOKEN;
+        if (!token) throw new HttpError(503, "缺少 LINE_CHANNEL_ACCESS_TOKEN");
+        const res = await fetch("https://api.line.me/liff/v1/apps", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const text = await res.text();
+        let apps;
+        try {
+          apps = JSON.parse(text);
+        } catch {
+          throw new HttpError(502, `LIFF API 非 JSON（${res.status}）`);
+        }
+        if (!res.ok) throw new HttpError(502, `LIFF API ${res.status}: ${text.slice(0, 160)}`);
+        const list = Array.isArray(apps) ? apps : apps?.apps || [];
+        const mapped = list.map((a) => ({
+          liffId: a.liffId || a.liff_id,
+          view: a.view,
+          description: a.description,
+        }));
+        return json({
+          ok: true,
+          build: CTFG_BUILD,
+          workerHost: url.host,
+          expectedEndpoint: `${url.origin}/liff`,
+          apps: mapped,
+        });
       }
       if (url.pathname === "/api/sessions" && request.method === "GET") {
         return json((await loadSessions(env)).map(({ id, name, date, speaker }) => ({ id, name, date, speaker })));
@@ -112,19 +189,21 @@ export default {
       }
       return new Response("not found", { status: 404 });
     } catch (e) {
-      if (isHttpError(e)) return json({ error: e.message }, e.status);
+      if (isHttpError(e)) return json({ error: e.message, build: CTFG_BUILD }, e.status);
       const msg = String(e?.message || e);
-      console.error("未預期錯誤", msg, e?.stack);
-      // 試算表／簽到鏈：明確文案，不要吞成系統忙碌
+      console.error("未預期錯誤", { path: url.pathname, msg, stack: e?.stack });
       if (/試算表|SHEET_|sheet-timeout|AbortError/i.test(msg)) {
-        return json({ error: "簽到寫入失敗，請稍後再試或找工作人員手寫簽到" }, 503);
+        return json({ error: "簽到寫入失敗，請稍後再試或找工作人員手寫簽到", build: CTFG_BUILD }, 503);
       }
-      // /api/* 回傳可辨識錯誤（截短），避免 LIFF 只看到含糊「系統忙碌」
-      if (url.pathname.startsWith("/api/")) {
-        const safe = msg.replace(/\s+/g, " ").slice(0, 160) || "未知錯誤";
-        return json({ error: `簽到服務異常：${safe}` }, 500);
-      }
-      return json({ error: "系統忙碌，請稍後再試或找工作人員手寫簽到" }, 500);
+      // 不再回「系統忙碌」——任何路徑都給可辨識文案＋build，方便對版
+      const safe = msg.replace(/\s+/g, " ").slice(0, 160) || "未知錯誤";
+      return json(
+        {
+          error: `服務異常（${url.pathname}）：${safe}`,
+          build: CTFG_BUILD,
+        },
+        500
+      );
     }
   }
 };

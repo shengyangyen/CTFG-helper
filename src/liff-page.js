@@ -27,6 +27,7 @@ export function renderLiffPage(env, allSessions) {
 <main>
   <h1>課程簽到</h1>
   <p class="sub">中華益師益友協會</p>
+  <p class="hint" id="build" style="margin:0 0 12px"></p>
   <form id="f">
     <label for="s">場次</label>
     <select id="s" required></select>
@@ -62,6 +63,9 @@ async function main() {
   // 第一次要選身分；之後記住並預先勾好，仍可改
   const savedRole = localStorage.getItem('checkin_role');
   document.querySelectorAll('input[name=role]').forEach(r => { r.checked = r.value === savedRole; });
+  // 顯示實際 host，方便確認不是打到 staging／舊站
+  const buildEl = $('build');
+  if (buildEl) buildEl.textContent = '連線：' + location.host;
   if (!DATA.liffId) { show('err', '簽到頁尚未設定 LIFF ID（測試版）'); return; }
   await liff.init({ liffId: DATA.liffId });
   // 從 liff.line.me/<ID>?s=... 進來時，參數要等 init 完成後才會出現在網址上
@@ -89,7 +93,8 @@ $('f').addEventListener('submit', async (e) => {
     try { r = raw ? JSON.parse(raw) : null; } catch (_) {}
     if (!res.ok) {
       const detail = (r && r.error) || raw.replace(/\\s+/g, ' ').slice(0, 160) || ('HTTP ' + res.status);
-      throw new Error(detail);
+      const build = (r && r.build) ? (' [' + r.build + ']') : '';
+      throw new Error(detail + build);
     }
     if (!r || !r.status) throw new Error('簽到回應格式錯誤');
     localStorage.setItem('checkin_name', payload.name);

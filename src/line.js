@@ -64,7 +64,12 @@ export async function verifyIdToken(env, idToken) {
     body
   });
   if (!res.ok) throw new HttpError(401, "登入已過期，請關閉簽到頁後重新掃描 QR code");
-  const data = await res.json();
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new HttpError(401, "登入驗證回應異常，請關閉簽到頁後重新開啟");
+  }
   if (!data.sub) throw new HttpError(401, "無法辨識 LINE 帳號");
   return { userId: data.sub, displayName: data.name || "" };
 }
