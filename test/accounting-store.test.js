@@ -5,6 +5,7 @@ import {
   DEFAULT_BUDGET_YEAR,
   SYSTEM_CUTOFF,
   TXN_STATUS,
+  assertPassword,
   budgetProgress,
   countsTowardTotal,
   isCorrectionTxn,
@@ -16,6 +17,18 @@ import {
   normalizeTxnInput,
   seedAccounts2027,
 } from "../src/accounting-store.js";
+
+describe("assertPassword", () => {
+  it("allows short non-empty passwords", () => {
+    assert.doesNotThrow(() => assertPassword("a"));
+    assert.doesNotThrow(() => assertPassword("1234567"));
+  });
+  it("rejects empty string and non-strings", () => {
+    assert.throws(() => assertPassword(""), /密碼不可為空/);
+    assert.throws(() => assertPassword(null), /密碼不可為空/);
+    assert.throws(() => assertPassword(undefined), /密碼不可為空/);
+  });
+});
 
 describe("accounting seed 2027", () => {
   it("maps PDF general budget totals", () => {

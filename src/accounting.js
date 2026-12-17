@@ -205,8 +205,8 @@ function loginPage(error = "", { bootstrap = false } = {}) {
 <label>Bootstrap 密鑰</label><input name="bootstrapSecret" type="password" required autocomplete="off">
 <label>Admin 帳號</label><input name="username" required maxlength="40" autocomplete="username" placeholder="admin">
 <label>顯示名稱</label><input name="displayName" maxlength="40" placeholder="財務 Admin">
-<label>密碼</label><input name="password" type="password" required minlength="8" autocomplete="new-password">
-<label>確認密碼</label><input name="password2" type="password" required minlength="8" autocomplete="new-password">
+<label>密碼</label><input name="password" type="password" required autocomplete="new-password">
+<label>確認密碼</label><input name="password2" type="password" required autocomplete="new-password">
 <button class="full" type="submit">建立 Admin 並登入</button>
 ${error ? `<div class="msg err">${esc(error)}</div>` : ""}
 </form>`,
@@ -772,8 +772,8 @@ export async function handleAccounting(request, env, url) {
     if (String(body.password || "") !== String(body.password2 || "")) {
       return html(loginPage("兩次密碼不一致", { bootstrap: true }), 400);
     }
-    if (String(body.password || "").length < 8) {
-      return html(loginPage("密碼至少 8 碼", { bootstrap: true }), 400);
+    if (!String(body.password || "")) {
+      return html(loginPage("密碼不可為空", { bootstrap: true }), 400);
     }
     const admin = await createUserRecord({
       username: body.username,
@@ -916,7 +916,7 @@ export async function handleAccounting(request, env, url) {
         const body = await parseBody(request);
         const list = await loadUsers(env);
         if (findUser(list, body.username)) return json({ error: "帳號已存在" }, 400);
-        if (String(body.password || "").length < 8) return json({ error: "密碼至少 8 碼" }, 400);
+        if (!String(body.password || "")) return json({ error: "密碼不可為空" }, 400);
         const nu = await createUserRecord({
           username: body.username,
           password: body.password,
