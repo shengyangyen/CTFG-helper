@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildKnowledgeContext,
   extractAllowedUrlsFromQuestion,
   formatFaqContext,
   isUrlAllowed,
@@ -86,5 +87,27 @@ describe("reference URL allowlist", () => {
 
   it("default config has empty allowedReferenceUrls", () => {
     assert.deepEqual(defaultBanterConfig().allowedReferenceUrls, []);
+  });
+});
+
+describe("buildKnowledgeContext slim banter path", () => {
+  it("skips full allowlist dump when no FAQ hit and no URL", async () => {
+    const cfg = {
+      ...defaultBanterConfig(),
+      allowedReferenceUrls: ["https://trainergroup.org/", "https://www.accupass.com/"],
+    };
+    const env = {
+      SESSIONS_KV: {
+        async get(key) {
+          if (key === "banter:faq") return [];
+          return null;
+        },
+      },
+    };
+    const ctx = await buildKnowledgeContext(env, "哈哈你在線喔", { fetchPages: true, config: cfg });
+    assert.equal(ctx.faqMatches.length, 0);
+    assert.equal(ctx.snippets.length, 0);
+    assert.match(ctx.block, /已設定 2 個 https 來源/);
+    assert.doesNotMatch(ctx.block, /https:\/\/trainergroup\.org\//);
   });
 });

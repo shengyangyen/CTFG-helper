@@ -39,6 +39,10 @@ const KEYWORDS = ["近期活動", "最近課程", "行事曆", "上課囉", "入
 const CHAT_START = "上班";
 const CHAT_END = "下班";
 
+function pack(messages, defer) {
+  return { messages, defer };
+}
+
 export function mentionsBot(message) {
   return Boolean(message?.mention?.mentionees?.some((m) => m.isSelf === true));
 }
@@ -115,18 +119,18 @@ export async function buildReply(event, env, now = new Date()) {
   }
 
   if (event.type === "join" || event.type === "memberJoined") {
-    return env.GROUP_JOIN_GREETING === "false" ? null : [privacyNoticeMessage()];
+    return pack(env.GROUP_JOIN_GREETING === "false" ? null : [privacyNoticeMessage()]);
   }
 
-  if (event.type !== "message" || event.message?.type !== "text") return null;
-  if (event.deliveryContext?.isRedelivery) return null;
+  if (event.type !== "message" || event.message?.type !== "text") return pack(null);
+  if (event.deliveryContext?.isRedelivery) return pack(null);
 
   // —— 私訊：維持原關鍵字路徑，不開 AI ——
   if (!inGroup) {
     const content = (event.message.text || "").trim();
     const kw = matchKeyword(content);
-    if (!kw || !oneOnOneKeywords(env).includes(kw)) return null;
-    return keywordReply(kw, { inGroup: false, src, env, now });
+    if (!kw || !oneOnOneKeywords(env).includes(kw)) return pack(null);
+    return pack(await keywordReply(kw, { inGroup: false, src, env, now }));
   }
 
   // —— 群組 ——
@@ -140,22 +144,22 @@ export async function buildReply(event, env, now = new Date()) {
     await markChatFarewellSent(env, groupId, chat.state);
     await clearChatMode(env, groupId);
     // 純逾時＋沒 @：只回該人格退場台詞（不 push）；有 @ 則退場句與本則回覆一併 reply
-    if (!mentioned) return [timeoutFarewell];
+    if (!mentioned) return pack([timeoutFarewell]);
   }
 
   const chatActive = chat.active;
   const withFarewell = (msgs) => (pendingFarewell ? [timeoutFarewell, ...(msgs || [])].slice(0, 5) : msgs);
 
-  if (!mentioned && !chatActive) return null;
+  if (!mentioned && !chatActive) return pack(null);
 
   // 手動結束（需 @）：@我 下班
   if (mentioned && isExactPhrase(content, CHAT_END)) {
     if (chatActive) {
       const endMsg = farewellForState(chat.state);
       await clearChatMode(env, groupId);
-      return [endMsg];
+      return pack([endMsg]);
     }
-    return withFarewell([chatModeManualEndIdleMessage()]);
+    return pack(withFarewell([chatModeManualEndIdleMessage()]));
   }
 
   // 開啟聊天模式（需 @）：@我 上班 → 隨機／強制抽人格 → 先自我介紹 → session 鎖定
@@ -163,37 +167,56 @@ export async function buildReply(event, env, now = new Date()) {
     const cfg = await loadBanterConfig(env);
     const persona = pickPersona(cfg.forcePersonaId);
     await startChatMode(env, groupId, now, { personaId: persona.id });
-    return withFarewell([
+    return pack(withFarewell([
       text(personaIntroMessage(persona)),
       chatModeStartedMessage(),
-    ]);
+    ]));
   }
 
   // 關鍵字優先（聊天模式內免 @ 也可）
   const kw = matchKeyword(content);
-  if (kw) return withFarewell(await keywordReply(kw, { inGroup: true, src, env, now }));
+  if (kw) return pack(withFarewell(await keywordReply(kw, { inGroup: true, src, env, now })));
 
   // 有 @ 或聊天模式中 → AI；白名單外靜默（有 @ 則給 help）
   if (mentioned || chatActive) {
-    if (!content) return withFarewell(mentioned ? [helpMessage()] : null);
+    if (!content) return pack(withFarewell(mentioned ? [helpMessage()] : null));
     const personaId = chatActive ? chat.state?.personaId : undefined;
     const banter = await buildBanterReply(env, { content, groupId, personaId }, now);
-    if (banter) return withFarewell(banter);
-    return withFarewell(mentioned ? [helpMessage()] : null);
+    if (banter?.messages) return pack(withFarewell(banter.messages), banter.defer);
+    return pack(withFarewell(mentioned ? [helpMessage()] : null), banter?.defer);
   }
 
-  return null;
+  return pack(null);
 }
 
 export async function handleEvents(events, env, now = new Date()) {
   const results = [];
   for (const ev of events || []) {
     try {
-      const messages = await buildReply(ev, env, now);
+      const t0 = Date.now();
+      const { messages, defer } = await buildReply(ev, env, now);
+      const buildMs = Date.now() - t0;
       if (messages && ev.replyToken) {
+        const tReply = Date.now();
         await replyMessage(env, ev.replyToken, messages);
+        const replyMs = Date.now() - tReply;
+        if (defer) {
+          try {
+            await defer();
+          } catch (e) {
+            console.error("banter defer 失敗", e.message);
+          }
+        }
+        console.log(JSON.stringify({ tag: "webhook_event_timing", buildMs, replyMs, totalMs: Date.now() - t0 }));
         results.push({ eventId: ev.webhookEventId, replied: true });
       } else {
+        if (defer) {
+          try {
+            await defer();
+          } catch (e) {
+            console.error("banter defer 失敗", e.message);
+          }
+        }
         results.push({ eventId: ev.webhookEventId, replied: false });
       }
     } catch (e) {
