@@ -1,3 +1,4 @@
+import { handleAccounting } from "./accounting.js";
 import { handleAdmin } from "./admin.js";
 import {
   BIRTHDAY_ASSET_PATH,
@@ -10,6 +11,7 @@ import { renderLiffPage } from "./liff-page.js";
 import { HttpError, verifySignature } from "./line.js";
 import { handleMemberGet, handleMemberSubmit } from "./member.js";
 import { renderMemberPage } from "./member-page.js";
+import { renderPortalPage } from "./portal.js";
 import { loadSessions } from "./sessions-util.js";
 
 function json(obj, status = 200, extra = {}) {
@@ -63,6 +65,9 @@ export default {
       if (url.pathname === "/api/sessions" && request.method === "GET") {
         return json((await loadSessions(env)).map(({ id, name, date, speaker }) => ({ id, name, date, speaker })));
       }
+      if (url.pathname === "/accounting" || url.pathname.startsWith("/accounting/")) {
+        return await handleAccounting(request, env, url);
+      }
       if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
         return await handleAdmin(request, env, url);
       }
@@ -88,6 +93,11 @@ export default {
         return new Response("birthday asset not uploaded", { status: 404 });
       }
       if (url.pathname === "/health") return new Response("ok");
+      if ((url.pathname === "/" || url.pathname === "") && request.method === "GET") {
+        return new Response(renderPortalPage(), {
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+        });
+      }
       return new Response("not found", { status: 404 });
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);

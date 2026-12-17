@@ -179,13 +179,13 @@ ${activeId ? navHtml(activeId) : ""}`;
 
 function loginPage(error, nextPath = "/admin") {
   const next = esc(nextPath || "/admin");
-  return page("管理登入", `<h1>管理登入</h1><p class="sub">中華益師益友協會</p>
+  return page("LINE 管理登入", `<h1>LINE Bot 管理登入</h1><p class="sub">中華益師益友協會｜與帳務系統分開</p>
 <form class="card" method="post" action="/admin/login">
 <input type="hidden" name="next" value="${next}">
 <label for="pw">管理密碼</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
 <button class="full" type="submit">登入</button>
 ${error ? `<div class="msg err">${esc(error)}</div>` : ""}
-<p class="sub" style="margin-top:16px">之後可為各子頁另設密碼（結構已預留）。</p>
+<p class="sub" style="margin-top:16px">之後可為各子頁另設密碼（結構已預留）。<br><a href="/">← 回系統入口</a></p>
 </form>`);
 }
 
@@ -193,8 +193,8 @@ function indexPage() {
   const links = ADMIN_MODULES.map((m) =>
     `<a class="mod-link" href="${m.path}"><b>${esc(m.title)}</b><span>${esc(m.hint)}</span></a>`,
   ).join("");
-  return shell("管理目錄", null, `<div class="mod-grid">${links}</div>
-<p class="sub" style="margin-top:16px">各模組為獨立子頁，方便之後依幹部開放與加密碼。</p>`);
+  return shell("LINE Bot 管理目錄", null, `<div class="mod-grid">${links}</div>
+<p class="sub" style="margin-top:16px">此區僅 LINE Bot 相關模組。協會帳務請走獨立入口 <a href="/">系統入口</a> →「協會帳務系統」（路徑 <code>/accounting</code>），帳號與本區密碼分開。</p>`);
 }
 
 function checkinPage(sessions, today) {
