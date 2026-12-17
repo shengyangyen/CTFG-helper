@@ -101,7 +101,12 @@ export default {
       return new Response("not found", { status: 404 });
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
-      console.error("未預期錯誤", e.message);
+      const msg = String(e?.message || e);
+      console.error("未預期錯誤", msg, e?.stack);
+      // 試算表／簽到鏈偶發失敗時給可辨識文案（仍建議手寫備援）
+      if (/試算表|SHEET_/.test(msg)) {
+        return json({ error: "簽到寫入失敗，請稍後再試或找工作人員手寫簽到" }, 503);
+      }
       return json({ error: "系統忙碌，請稍後再試或找工作人員手寫簽到" }, 500);
     }
   }
