@@ -27,6 +27,7 @@ export function renderLiffPage(env, allSessions) {
 <main>
   <h1>課程簽到</h1>
   <p class="sub">中華益師益友協會</p>
+  <p class="hint" id="build" style="margin:0 0 12px"></p>
   <form id="f">
     <label for="s">場次</label>
     <select id="s" required></select>
@@ -62,6 +63,9 @@ async function main() {
   // 第一次要選身分；之後記住並預先勾好，仍可改
   const savedRole = localStorage.getItem('checkin_role');
   document.querySelectorAll('input[name=role]').forEach(r => { r.checked = r.value === savedRole; });
+  // 顯示實際 host，方便確認不是打到 staging／舊站
+  const buildEl = $('build');
+  if (buildEl) buildEl.textContent = '連線：' + location.host;
   if (!DATA.liffId) { show('err', '簽到頁尚未設定 LIFF ID（測試版）'); return; }
   await liff.init({ liffId: DATA.liffId });
   // 從 liff.line.me/<ID>?s=... 進來時，參數要等 init 完成後才會出現在網址上
@@ -72,12 +76,27 @@ async function main() {
 $('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const b = $('b'); b.disabled = true; b.textContent = '送出中…';
+  show('', '');
   const roleEl = document.querySelector('input[name=role]:checked');
-  const payload = { sessionId: $('s').value, name: $('n').value.trim(), role: roleEl ? roleEl.value : '', phone3: $('p').value.trim(), idToken: liff.getIDToken() };
+  let idToken = '';
+  try { idToken = liff.getIDToken() || ''; } catch (_) {}
+  if (!idToken) {
+    show('err', '缺少登入資訊，請關閉後從 LINE 重新開啟簽到頁');
+    b.disabled = false; b.textContent = '再試一次';
+    return;
+  }
+  const payload = { sessionId: $('s').value, name: $('n').value.trim(), role: roleEl ? roleEl.value : '', phone3: $('p').value.trim(), idToken };
   try {
-    const res = await fetch('/api/checkin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    const r = await res.json();
-    if (!res.ok) throw new Error(r.error || '簽到失敗');
+    const res = await fetch('/api/checkin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), cache: 'no-store' });
+    const raw = await res.text();
+    let r = null;
+    try { r = raw ? JSON.parse(raw) : null; } catch (_) {}
+    if (!res.ok) {
+      const detail = (r && r.error) || raw.replace(/\\s+/g, ' ').slice(0, 160) || ('HTTP ' + res.status);
+      const build = (r && r.build) ? (' [' + r.build + ']') : '';
+      throw new Error(detail + build);
+    }
+    if (!r || !r.status) throw new Error('簽到回應格式錯誤');
     localStorage.setItem('checkin_name', payload.name);
     localStorage.setItem('checkin_phone3', payload.phone3);
     localStorage.setItem('checkin_role', payload.role);
@@ -85,7 +104,7 @@ $('f').addEventListener('submit', async (e) => {
     else show('ok', '✅ 簽到成功！\\n' + r.name + (r.role ? '（' + (r.role === '單場' ? '單場報名' : r.role) + '）' : '') + '｜' + r.sessionName + '\\n目前累積 ' + r.points + ' 點。');
     b.textContent = '已完成';
   } catch (err) {
-    show('err', err.message); b.disabled = false; b.textContent = '再試一次';
+    show('err', err.message || '簽到失敗'); b.disabled = false; b.textContent = '再試一次';
   }
 });
 main().catch(err => show('err', '開啟失敗：' + err.message));
