@@ -14,6 +14,7 @@ import {
   SYSTEM_CUTOFF,
   TXN_STATUS,
   TXN_STATUS_LABELS,
+  assertPassword,
   budgetProgress,
   canAdmin,
   canFinance,
@@ -49,6 +50,7 @@ import {
   saveMeta,
   saveTxns,
   saveUsers,
+  setUserPassword,
   verifyUserPassword,
 } from "./accounting-store.js";
 import { HttpError } from "./line.js";
@@ -122,6 +124,7 @@ const NAV = [
   { id: "bank", path: "/accounting/bank", title: "銀行／活動通" },
   { id: "accounts", path: "/accounting/accounts", title: "科目預算" },
   { id: "users", path: "/accounting/users", title: "帳號", adminOnly: true },
+  { id: "password", path: "/accounting/password", title: "變更密碼" },
 ];
 
 function shell(title, activeId, user, body) {
@@ -134,11 +137,30 @@ function shell(title, activeId, user, body) {
     `<div class="top"><div>
 <p class="sub" style="margin:0">協會帳務對帳｜截止 ${esc(SYSTEM_CUTOFF)} 起新系統</p>
 <h1>${esc(title)}</h1>
-<p class="sub">${esc(user?.displayName || user?.username || "")}${roles ? `（${esc(roles)}）` : ""}</p>
+<p class="sub">${esc(user?.displayName || user?.username || "")}${roles ? `（${esc(roles)}）` : ""} · <a href="/accounting/password">變更密碼</a></p>
 </div>
 <form method="post" action="/accounting/logout"><button class="gray" type="submit">登出</button></form></div>
 <nav class="nav" aria-label="帳務導覽">${nav}</nav>
 ${body}`,
+  );
+}
+
+function passwordPage(user, { error = "", ok = "" } = {}) {
+  return shell(
+    "變更密碼",
+    "password",
+    user,
+    `<div class="card" style="max-width:420px">
+<p class="sub" style="margin-top:0">帳號 <b>${esc(user.username)}</b>。變更後請用新密碼登入；目前工作階段仍有效直到登出。</p>
+<form method="post" action="/accounting/password">
+<label>目前密碼</label><input name="currentPassword" type="password" required autocomplete="current-password" autofocus>
+<label>新密碼</label><input name="newPassword" type="password" required autocomplete="new-password">
+<label>確認新密碼</label><input name="newPassword2" type="password" required autocomplete="new-password">
+<button class="full" type="submit">更新密碼</button>
+</form>
+${ok ? `<div class="msg ok">${esc(ok)}</div>` : ""}
+${error ? `<div class="msg err">${esc(error)}</div>` : ""}
+</div>`,
   );
 }
 
@@ -247,9 +269,9 @@ function dashPage(user, progress, books, dues, lines) {
     "dash",
     user,
     `<div class="grid">
-<div class="stat"><span>${esc(String(progress.year))} 收入（已入帳）</span><b>${fmtMoney(progress.incomeActual)}</b>
+<div class="stat"><span>${esc(String(progress.year))} 收入（實支）</span><b>${fmtMoney(progress.incomeActual)}</b>
 <div class="bar"><i style="width:${incP}%"></i></div><span>預算 ${fmtMoney(progress.incomeBudget)}（${incP}%）</span></div>
-<div class="stat"><span>${esc(String(progress.year))} 支出（已撥／已付）</span><b>${fmtMoney(progress.expenseActual)}</b>
+<div class="stat"><span>${esc(String(progress.year))} 支出（實支）</span><b>${fmtMoney(progress.expenseActual)}</b>
 <div class="bar"><i style="width:${expP}%"></i></div><span>預算 ${fmtMoney(progress.expenseBudget)}（${expP}%）</span></div>
 <div class="stat"><span>對帳基準</span><b>${locked ? esc(locked.asOfDate) : "未鎖定"}</b>
 <span>${locked ? `現金 ${fmtMoney(locked.cashBalance)}｜銀行 ${fmtMoney(locked.bankBalance)}` : "請至會費／銀行區設定"}</span></div>
@@ -257,7 +279,7 @@ function dashPage(user, progress, books, dues, lines) {
 </div>
 <h2>科目達成</h2>
 <div class="card" style="overflow:auto"><table>
-<thead><tr><th>科目</th><th>預算</th><th>已入帳</th><th>待審</th><th></th></tr></thead>
+<thead><tr><th>科目</th><th>預算</th><th>實支</th><th>待審</th><th></th></tr></thead>
 <tbody>${progress.rows
       .map((r) => {
         const p = pct(r.actual, r.budgetAmount);
@@ -805,6 +827,34 @@ export async function handleAccounting(request, env, url) {
     return redirect("/accounting", { "Set-Cookie": clearCookie() });
   }
 
+  if (path === "/accounting/password" && method === "POST") {
+    const sessionUser = await readSession(request, env);
+    if (!sessionUser) return html(loginPage("請先登入"), 401);
+    if (!sameOrigin(request)) return html(passwordPage(sessionUser, { error: "來源不符" }), 403);
+    const body = await parseBody(request);
+    const all = await loadUsers(env);
+    const idx = all.findIndex((u) => u.id === sessionUser.id);
+    if (idx < 0) return html(loginPage("請先登入"), 401);
+    const full = all[idx];
+    if (!(await verifyUserPassword(full, body.currentPassword))) {
+      return html(passwordPage(sessionUser, { error: "目前密碼不對" }), 401);
+    }
+    if (String(body.newPassword || "") !== String(body.newPassword2 || "")) {
+      return html(passwordPage(sessionUser, { error: "兩次新密碼不一致" }), 400);
+    }
+    try {
+      assertPassword(body.newPassword);
+    } catch (e) {
+      return html(passwordPage(sessionUser, { error: e.message || "密碼不可為空" }), 400);
+    }
+    if (String(body.newPassword) === String(body.currentPassword || "")) {
+      return html(passwordPage(sessionUser, { error: "新密碼不可與目前密碼相同" }), 400);
+    }
+    all[idx] = await setUserPassword(full, body.newPassword);
+    await saveUsers(env, all);
+    return html(passwordPage(sessionUser, { ok: "密碼已更新。下次登入請使用新密碼。" }));
+  }
+
   // voucher binary
   if (path.startsWith("/accounting/voucher/") && method === "GET") {
     const user = await readSession(request, env);
@@ -1023,6 +1073,7 @@ export async function handleAccounting(request, env, url) {
   if (path === "/accounting/bank" && method === "GET") return html(bankPage(user, batches, lines, txns, accounts));
   if (path === "/accounting/accounts" && method === "GET") return html(accountsPage(user, accounts));
   if (path === "/accounting/users" && method === "GET") return html(usersPage(user, users));
+  if (path === "/accounting/password" && method === "GET") return html(passwordPage(user));
 
   return html(shell("找不到", "dash", user, `<div class="card"><p><a href="/accounting">回儀表板</a></p></div>`), 404);
 }

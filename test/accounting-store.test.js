@@ -19,6 +19,7 @@ import {
   normalizeImportLine,
   normalizeTxnInput,
   seedAccounts2027,
+  setUserPassword,
   verifyUserPassword,
 } from "../src/accounting-store.js";
 
@@ -51,6 +52,18 @@ describe("hashPassword PBKDF2", () => {
     assert.equal(await verifyUserPassword(user, "y"), false);
     const again = await hashPassword("x", user.salt);
     assert.equal(again, user.passwordHash);
+  });
+  it("setUserPassword rotates salt and verifies new password", async () => {
+    const user = await createUserRecord({
+      username: "t2",
+      password: "old",
+      displayName: "t2",
+      roles: ["admin"],
+    });
+    const updated = await setUserPassword(user, "new");
+    assert.notEqual(updated.salt, user.salt);
+    assert.equal(await verifyUserPassword(updated, "new"), true);
+    assert.equal(await verifyUserPassword(updated, "old"), false);
   });
 });
 

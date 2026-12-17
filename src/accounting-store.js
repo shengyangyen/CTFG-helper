@@ -234,6 +234,19 @@ export async function verifyUserPassword(user, password) {
   return d === 0;
 }
 
+/** 變更密碼：換新 salt＋hash（回傳更新後的 user 物件，呼叫端負責 saveUsers）。 */
+export async function setUserPassword(user, newPassword) {
+  assertPassword(newPassword);
+  const salt = randomSaltB64();
+  const passwordHash = await hashPassword(newPassword, salt);
+  return {
+    ...user,
+    salt,
+    passwordHash,
+    passwordChangedAt: new Date().toISOString(),
+  };
+}
+
 /* ---------- chart of accounts + 2027 seed ---------- */
 
 /** 內政部收支決算表骨架 */
