@@ -14,10 +14,14 @@ import {
   isCorrectionTxn,
   isHistoricalTxn,
   matchLineToTxn,
+  hasBankBalance,
+  normalizeBook,
   normalizeDue,
   normalizeImportBatch,
   normalizeImportLine,
   normalizeTxnInput,
+  parseOptionalMoney,
+  pickReconBook,
   seedAccounts2027,
   setUserPassword,
   verifyUserPassword,
@@ -169,6 +173,28 @@ describe("dues + import skeleton", () => {
     assert.equal(L.status, "matched");
     assert.equal(L.matchedTxnId, txn.id);
     assert.equal(T.matchId, line.id);
+  });
+});
+
+describe("recon book bank balance", () => {
+  it("parseOptionalMoney leaves empty as null (no fake 0)", () => {
+    assert.equal(parseOptionalMoney(""), null);
+    assert.equal(parseOptionalMoney(null), null);
+    assert.equal(parseOptionalMoney(undefined), null);
+    assert.equal(parseOptionalMoney("0"), 0);
+    assert.equal(parseOptionalMoney("1234.6"), 1235);
+  });
+  it("normalizeBook does not invent bankBalance", () => {
+    const b = normalizeBook({ asOfDate: "2026-12-31", locked: false });
+    assert.equal(b.bankBalance, null);
+    assert.equal(b.cashBalance, null);
+    assert.equal(hasBankBalance(b), false);
+  });
+  it("pickReconBook prefers locked", () => {
+    const a = normalizeBook({ asOfDate: "2026-01-01", bankBalance: 1 });
+    const locked = normalizeBook({ asOfDate: "2026-12-31", bankBalance: 99, locked: true });
+    assert.equal(pickReconBook([a, locked]).bankBalance, 99);
+    assert.equal(hasBankBalance(locked), true);
   });
 });
 

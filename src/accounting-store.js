@@ -490,12 +490,20 @@ export async function saveBooks(env, books) {
   return putJson(env, KEYS.books, { books, updatedAt: new Date().toISOString() });
 }
 
+/** 金額欄位：空字串／缺省 → null（不預填 0）；有數字才入帳。 */
+export function parseOptionalMoney(value) {
+  if (value === "" || value == null) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n);
+}
+
 export function normalizeBook(input, { user, now = new Date() } = {}) {
   return {
     id: input.id || newId("book"),
     asOfDate: String(input.asOfDate || "").slice(0, 10),
-    cashBalance: Math.round(Number(input.cashBalance) || 0),
-    bankBalance: Math.round(Number(input.bankBalance) || 0),
+    cashBalance: parseOptionalMoney(input.cashBalance),
+    bankBalance: parseOptionalMoney(input.bankBalance),
     locked: Boolean(input.locked),
     lockedAt: input.locked ? input.lockedAt || now.toISOString() : null,
     lockedBy: input.locked ? input.lockedBy || user?.id || null : null,
@@ -503,6 +511,17 @@ export function normalizeBook(input, { user, now = new Date() } = {}) {
     createdAt: input.createdAt || now.toISOString(),
     updatedAt: now.toISOString(),
   };
+}
+
+/** 儀表／對帳：優先已鎖定基準，否則最新一本。 */
+export function pickReconBook(books) {
+  if (!Array.isArray(books) || !books.length) return null;
+  return books.find((b) => b.locked) || books[0] || null;
+}
+
+/** 銀行餘額是否已設定（含合法的 0）；未設定不顯示假數字。 */
+export function hasBankBalance(book) {
+  return book != null && book.bankBalance != null && Number.isFinite(Number(book.bankBalance));
 }
 
 /* ---------- member dues（會費對帳） ---------- */
