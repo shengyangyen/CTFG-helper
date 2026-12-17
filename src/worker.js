@@ -16,7 +16,7 @@ import { getPoints, recordCheckin } from "./sheet.js";
 import { loadSessions } from "./sessions-util.js";
 
 /** 部署指紋：用來確認手機打到的是這版 Worker，不是舊 host／cache */
-const CTFG_BUILD = "checkin-41";
+const CTFG_BUILD = "checkin-42";
 
 function json(obj, status = 200, extra = {}) {
   return new Response(JSON.stringify(obj), {

@@ -190,11 +190,14 @@ export function assertPassword(password) {
   }
 }
 
+/** Cloudflare Workers WebCrypto：PBKDF2 iterations 上限 100000。 */
+export const PBKDF2_ITERATIONS = 100000;
+
 export async function hashPassword(password, saltB64) {
   const salt = Uint8Array.from(atob(saltB64), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("raw", enc.encode(String(password)), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
     key,
     256,
   );

@@ -3,11 +3,14 @@ import { describe, it } from "node:test";
 import {
   CHANNELS,
   DEFAULT_BUDGET_YEAR,
+  PBKDF2_ITERATIONS,
   SYSTEM_CUTOFF,
   TXN_STATUS,
   assertPassword,
   budgetProgress,
   countsTowardTotal,
+  createUserRecord,
+  hashPassword,
   isCorrectionTxn,
   isHistoricalTxn,
   matchLineToTxn,
@@ -16,6 +19,7 @@ import {
   normalizeImportLine,
   normalizeTxnInput,
   seedAccounts2027,
+  verifyUserPassword,
 } from "../src/accounting-store.js";
 
 describe("assertPassword", () => {
@@ -27,6 +31,26 @@ describe("assertPassword", () => {
     assert.throws(() => assertPassword(""), /密碼不可為空/);
     assert.throws(() => assertPassword(null), /密碼不可為空/);
     assert.throws(() => assertPassword(undefined), /密碼不可為空/);
+  });
+});
+
+describe("hashPassword PBKDF2", () => {
+  it("uses Workers-safe iteration count", () => {
+    assert.ok(PBKDF2_ITERATIONS <= 100000);
+    assert.ok(PBKDF2_ITERATIONS >= 60000);
+  });
+  it("hashes and verifies", async () => {
+    const user = await createUserRecord({
+      username: "t",
+      password: "x",
+      displayName: "t",
+      roles: ["admin"],
+    });
+    assert.equal(user.passwordHash.length, 64);
+    assert.equal(await verifyUserPassword(user, "x"), true);
+    assert.equal(await verifyUserPassword(user, "y"), false);
+    const again = await hashPassword("x", user.salt);
+    assert.equal(again, user.passwordHash);
   });
 });
 
