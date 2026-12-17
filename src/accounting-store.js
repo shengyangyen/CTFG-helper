@@ -183,6 +183,13 @@ export function canViewReports(user) {
   );
 }
 
+/** 允許短密碼；僅禁止空字串（無長度下限）。開帳／改密／bootstrap 共用。 */
+export function assertPassword(password) {
+  if (typeof password !== "string" || password.length === 0) {
+    throw new Error("密碼不可為空");
+  }
+}
+
 export async function hashPassword(password, saltB64) {
   const salt = Uint8Array.from(atob(saltB64), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("raw", enc.encode(String(password)), "PBKDF2", false, ["deriveBits"]);
@@ -200,6 +207,7 @@ export function randomSaltB64() {
 }
 
 export async function createUserRecord({ username, password, displayName, roles }) {
+  assertPassword(password);
   const salt = randomSaltB64();
   const passwordHash = await hashPassword(password, salt);
   return {
