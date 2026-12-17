@@ -71,6 +71,12 @@ export async function verifyIdToken(env, idToken) {
 export class HttpError extends Error {
   constructor(status, message) {
     super(message);
+    this.name = "HttpError";
     this.status = status;
   }
-};
+}
+
+/** Bundler 偶爾複製 class 會讓 instanceof 失效；用 status／name 當備援。 */
+export function isHttpError(e) {
+  return e instanceof HttpError || (e != null && e.name === "HttpError" && typeof e.status === "number");
+}

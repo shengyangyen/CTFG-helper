@@ -1,4 +1,4 @@
-import { HttpError } from "./line.js";
+import { HttpError, isHttpError } from "./line.js";
 
 const SHEET_TIMEOUT_MS = 20_000;
 const SHEET_RETRIES = 1;
@@ -62,18 +62,18 @@ export async function callSheet(env, action, payload) {
       return await fetchSheetOnce(env, action, payload);
     } catch (e) {
       lastErr = e;
-      if (e instanceof HttpError && e.status !== 503) throw e;
+      if (isHttpError(e) && e.status !== 503) throw e;
       const msg = String(e?.message || e);
       const abort = e?.name === "AbortError" || msg.includes("sheet-timeout");
       const retriable =
         abort ||
         e instanceof TypeError ||
-        (e instanceof HttpError && /^試算表回應 5/.test(e.message));
+        (isHttpError(e) && /^試算表回應 5/.test(e.message));
       console.error("callSheet 失敗", { action, attempt, message: msg, retriable });
       if (!retriable || attempt === SHEET_RETRIES) break;
     }
   }
-  if (lastErr instanceof HttpError) throw lastErr;
+  if (isHttpError(lastErr)) throw lastErr;
   const msg = String(lastErr?.message || lastErr);
   if (msg.includes("sheet-timeout") || lastErr?.name === "AbortError") {
     throw new HttpError(503, "試算表逾時，請稍後再試或找工作人員手寫簽到");
