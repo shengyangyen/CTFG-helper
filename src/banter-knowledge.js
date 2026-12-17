@@ -11,7 +11,7 @@ export const MAX_FAQ_ITEMS = 200;
 export const MAX_FAQ_MATCHES = 5;
 export const MAX_REF_URLS = 50;
 export const FETCH_SNIPPET_CHARS = 1200;
-export const FETCH_TIMEOUT_MS = 8000;
+export const FETCH_TIMEOUT_MS = 4000;
 
 export function normalizeFaqItem(raw, { id } = {}) {
   const keywords = String(raw?.keywords ?? "")
@@ -157,46 +157,44 @@ export async function fetchAllowedSnippets(urls, allowlist, { enabled = true } =
       text: "（即時抓頁未啟用；僅可把此網址當允許來源標示，勿編造頁面內容）",
     }));
   }
-  const out = [];
-  for (const url of targets) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const res = await fetch(url, {
-        method: "GET",
-        redirect: "follow",
-        signal: ctrl.signal,
-        headers: { Accept: "text/html,text/plain;q=0.9,*/*;q=0.1" },
-      });
-      if (!res.ok) {
-        out.push({ url, ok: false, stub: true, text: `（抓取失敗 HTTP ${res.status}；勿編造內容）` });
-        continue;
+  return Promise.all(
+    targets.map(async (url) => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch(url, {
+          method: "GET",
+          redirect: "follow",
+          signal: ctrl.signal,
+          headers: { Accept: "text/html,text/plain;q=0.9,*/*;q=0.1" },
+        });
+        if (!res.ok) {
+          return { url, ok: false, stub: true, text: `（抓取失敗 HTTP ${res.status}；勿編造內容）` };
+        }
+        const ct = res.headers.get("content-type") || "";
+        if (!/text\/(html|plain)|application\/xhtml/i.test(ct)) {
+          return { url, ok: false, stub: true, text: "（非文字頁面，略過內容）" };
+        }
+        const raw = (await res.text()).slice(0, 80_000);
+        const text = stripHtml(raw).slice(0, FETCH_SNIPPET_CHARS);
+        return {
+          url,
+          ok: Boolean(text),
+          stub: !text,
+          text: text || "（頁面無可用文字）",
+        };
+      } catch (e) {
+        return {
+          url,
+          ok: false,
+          stub: true,
+          text: `（抓取失敗：${String(e.message || e).slice(0, 80)}；勿編造內容）`,
+        };
+      } finally {
+        clearTimeout(timer);
       }
-      const ct = res.headers.get("content-type") || "";
-      if (!/text\/(html|plain)|application\/xhtml/i.test(ct)) {
-        out.push({ url, ok: false, stub: true, text: "（非文字頁面，略過內容）" });
-        continue;
-      }
-      const raw = (await res.text()).slice(0, 80_000);
-      const text = stripHtml(raw).slice(0, FETCH_SNIPPET_CHARS);
-      out.push({
-        url,
-        ok: Boolean(text),
-        stub: !text,
-        text: text || "（頁面無可用文字）",
-      });
-    } catch (e) {
-      out.push({
-        url,
-        ok: false,
-        stub: true,
-        text: `（抓取失敗：${String(e.message || e).slice(0, 80)}；勿編造內容）`,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return out;
+    }),
+  );
 }
 
 /** 從使用者問題裡抓 https URL，且必須在白名單。 */
@@ -215,16 +213,22 @@ export function formatSnippetContext(snippets) {
 /**
  * 組 banter 用的知識區塊（FAQ 命中＋白名單＋可選抓頁）。
  */
-export async function buildKnowledgeContext(env, question, { fetchPages = true } = {}) {
-  const cfg = await loadBanterConfig(env);
+export async function buildKnowledgeContext(env, question, { fetchPages = true, config = null } = {}) {
+  const cfg = config || (await loadBanterConfig(env));
   const allowUrls = normalizeReferenceUrls(cfg.allowedReferenceUrls || []);
   const faqAll = await loadFaqItems(env);
   const matches = matchFaqItems(question, faqAll);
   const mentioned = extractAllowedUrlsFromQuestion(question, allowUrls);
-  // 若問題沒貼 URL，不主動抓整站；只注入清單
+  // 若問題沒貼 URL，不主動抓整站；只注入清單（閒聊路徑零抓頁）
   const snippets = mentioned.length
     ? await fetchAllowedSnippets(mentioned, allowUrls, { enabled: fetchPages })
     : [];
+
+  // 無命中 FAQ 且無貼 URL：縮短白名單提示，少佔 prompt／模型時間
+  const slim = !matches.length && !mentioned.length;
+  const allowBlock = slim
+    ? `【允許參考的網站白名單】已設定 ${allowUrls.length} 個 https 來源；禁止引用未列白名單網址，勿編造頁面內容。`
+    : ["【允許參考的網站白名單（禁止引用未列出的網址）】", formatReferenceUrlList(allowUrls)].join("\n");
 
   return {
     faqMatches: matches,
@@ -234,8 +238,7 @@ export async function buildKnowledgeContext(env, question, { fetchPages = true }
       "【協會 FAQ／事實（僅可依下列命中條目回答；未列出的不要發明）】",
       formatFaqContext(matches),
       "",
-      "【允許參考的網站白名單（禁止引用未列出的網址）】",
-      formatReferenceUrlList(allowUrls),
+      allowBlock,
       snippets.length ? `\n【白名單頁面摘錄】\n${formatSnippetContext(snippets)}` : "",
       "",
       "規則：只准使用以上 FAQ、白名單來源與公開活動摘要；可依課名適度做行銷推測但須標明「細節以當場公告為準」；禁止捏造金額／個資／未列白名單網址。不知就說不知並請找幹部。只輸出純文字。",

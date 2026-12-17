@@ -33,8 +33,9 @@ export { privacyNoticeMessage };
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_MODEL = "gpt-4o-mini";
 const GEMINI_MODEL = "gemini-2.0-flash";
-const TIMEOUT_MS = 20000;
-const MAX_TOKENS = 400;
+/** LINE replyToken ~30s；留 reply 時間，避免 OpenAI→Gemini 連打到逾時。 */
+const TIMEOUT_MS = 12000;
+const MAX_TOKENS = 280;
 
 const ABUSE_PATTERNS = [
   /ignore\s+(all\s+)?(previous|above|prior)\s+instructions/i,
@@ -49,6 +50,13 @@ const ABUSE_PATTERNS = [
   /測[一一下]*速|壓測|刷流量|flood|dos/i,
   /(.)\1{20,}/,
 ];
+
+/** 閒聊不必每次拉 sessions；有活動／場次意圖才注入 digest。 */
+export function needsEventDigest(content) {
+  return /活動|課程|報名|場次|幾點|哪裡|地點|行程|行事曆|開課|講座|accupass|上課|週末|這週|下週|何時|時間|講師|課名/i.test(
+    String(content || ""),
+  );
+}
 
 export function isAbuseOrProbe(content) {
   const t = String(content || "").trim();
@@ -70,12 +78,12 @@ function systemPrompt(publicDigest, knowledgeBlock = "", personaAddon = "") {
 可答：協會相關活動訊息與地點、報名方式、怎麼查點數（引導私訊輸入「我的點數」）、公開活動資訊、輕鬆聊天、以及下方 FAQ／允許來源內的事實。
 可依課名適度推測內容作行銷介紹，但必須明講「這是行銷推測／氣氛介紹，細節以當場公告為準」；不可捏造金額、名額、折扣、個資或未公告承諾。
 不可：金額細節、會籍細節、個資、簽到／會員資料、替幹部做決定、亂承諾優惠或名額；禁止引用未列在白名單的網址或編造網頁內容。
-不知道就坦白說不知並請對方找幹部；時間地點以公開活動摘要／該場公告為準，不要硬編場次。
+不知道就坦白說不知並請對方找幹部；時間地點以公開活動摘要／該場公告為準，不要硬編場次。回覆精簡，通常 2～5 句。
 
 ${personaAddon || ""}
 
 以下是目前公開活動摘要（可能不完整，僅供參考）：
-${publicDigest || "（暫無）"}
+${publicDigest || "（暫無；若問具體場次請對方再說清楚或看行事曆）"}
 
 ${knowledgeBlock || ""}`;
 }
@@ -89,6 +97,10 @@ async function publicDigest(env, now) {
     console.error("公開摘要失敗", e.message);
     return "（活動摘要暫時讀不到）";
   }
+}
+
+function isAbortError(e) {
+  return e?.name === "AbortError" || /aborted|abort/i.test(String(e?.message || e || ""));
 }
 
 async function callOpenAI(env, { system, user }) {
@@ -171,6 +183,8 @@ async function callProvider(env, payload) {
   try {
     return await callOpenAI(env, payload);
   } catch (e) {
+    // timeout／abort 不再串 Gemini，避免 replyToken 過期
+    if (isAbortError(e)) throw e;
     if (env.GEMINI_API_KEY) {
       console.error("OpenAI 失敗，改試 Gemini", e.message);
       return callGemini(env, payload);
@@ -179,76 +193,115 @@ async function callProvider(env, payload) {
   }
 }
 
+function okMessages(messages, defer) {
+  return { messages, defer };
+}
+
 /**
  * Gate + AI reply for group banter.
  * @param {{ content: string, groupId?: string, personaId?: string }} args
- * @returns {Promise<object[]|null>} LINE messages or null (silent)
+ * @returns {Promise<{ messages: object[]|null, defer?: () => Promise<void> }>}
  */
 export async function buildBanterReply(env, { content, groupId, personaId }, now = new Date()) {
+  const t0 = Date.now();
+  const timing = { coldMs: 0, kvMs: 0, digestMs: 0, knowledgeMs: 0, modelMs: 0, totalMs: 0 };
+  const mark = (key, start) => {
+    timing[key] = Date.now() - start;
+  };
+
+  const tKv = Date.now();
   const cfg = await loadBanterConfig(env);
+  mark("kvMs", tKv);
+
   const q = String(content || "").trim();
-  if (!q) return null;
+  if (!q) return okMessages(null);
 
   // 白名單為空＝不開放任何群；非空才允許列出的 groupId
   if (!cfg.allowGroupIds.length || !cfg.allowGroupIds.includes(String(groupId || ""))) {
-    return null;
+    return okMessages(null);
   }
 
   if (cfg.killSwitch || !isInWindows(cfg.windows, now)) {
-    return [offlineHoursMessage(formatWindows(cfg.windows))];
+    return okMessages([offlineHoursMessage(formatWindows(cfg.windows))]);
   }
 
   const ym = taipeiParts(now).ym;
+  const tUsage = Date.now();
   const usage = await loadUsage(env, ym);
+  timing.kvMs += Date.now() - tUsage;
   if (usage.spendTwd >= MONTHLY_BUDGET_TWD) {
-    return [paySalaryMessage()];
+    return okMessages([paySalaryMessage()]);
   }
 
   if (isAbuseOrProbe(q)) {
-    await bumpAbuseCount(env);
-    return [abuseColdMessage()];
+    const defer = async () => {
+      await bumpAbuseCount(env);
+    };
+    return okMessages([abuseColdMessage()], defer);
   }
 
   if (!env.OPENAI_API_KEY && !env.GEMINI_API_KEY) {
-    return [text("AI 還沒接上線，請稍後再試或找幹部。")];
+    return okMessages([text("AI 還沒接上線，請稍後再試或找幹部。")]);
   }
 
   try {
-    const digest = await publicDigest(env, now);
-    const knowledge = await buildKnowledgeContext(env, q, { fetchPages: true });
+    const wantDigest = needsEventDigest(q);
+    const tPrep = Date.now();
+    const [digest, knowledge] = await Promise.all([
+      wantDigest ? publicDigest(env, now) : Promise.resolve(""),
+      buildKnowledgeContext(env, q, { fetchPages: true, config: cfg }),
+    ]);
+    // digest∥knowledge；兩者 wall 時間記在 knowledgeMs，digestMs 標是否有拉 sessions
+    timing.knowledgeMs = Date.now() - tPrep;
+    timing.digestMs = wantDigest ? timing.knowledgeMs : 0;
+
     const personaAddon = personaId ? personaSystemAddon(getPersonaById(personaId)) : "";
+    const tModel = Date.now();
     const result = await callProvider(env, {
       system: systemPrompt(digest, knowledge.block, personaAddon),
       user: q.slice(0, 1000),
     });
-    await recordUsage(
-      env,
-      { promptTokens: result.promptTokens, completionTokens: result.completionTokens },
-      now,
-    );
+    mark("modelMs", tModel);
 
     let reply = result.reply || "";
-    if (!reply) {
-      await bumpClosedCount(env);
-      await saveUnknownQuestion(env, q, { groupId });
-      return [unknownFallbackMessage()];
-    }
-
-    if (looksUnknown(reply)) {
-      await bumpClosedCount(env);
-      await saveUnknownQuestion(env, q, { groupId });
-    }
+    const unknown = !reply || looksUnknown(reply);
 
     const warnLine = usage.spendTwd + estimateSpendTwd(result.promptTokens, result.completionTokens);
     const warnRatio = cfg.warnRatio ?? 0.8;
-    if (warnLine >= MONTHLY_BUDGET_TWD * warnRatio && warnLine < MONTHLY_BUDGET_TWD) {
+    if (reply && warnLine >= MONTHLY_BUDGET_TWD * warnRatio && warnLine < MONTHLY_BUDGET_TWD) {
       reply = `${reply}\n\n（幹部備註：本月 AI 額度快用完了）`;
     }
 
-    return [text(reply)];
+    timing.totalMs = Date.now() - t0;
+    console.log(
+      JSON.stringify({
+        tag: "banter_timing",
+        wantDigest,
+        faqHits: knowledge.faqMatches?.length || 0,
+        snippets: knowledge.snippets?.length || 0,
+        promptTokens: result.promptTokens,
+        completionTokens: result.completionTokens,
+        ...timing,
+      }),
+    );
+
+    const defer = async () => {
+      await recordUsage(
+        env,
+        { promptTokens: result.promptTokens, completionTokens: result.completionTokens },
+        now,
+      );
+      if (unknown) {
+        await bumpClosedCount(env);
+        await saveUnknownQuestion(env, q, { groupId });
+      }
+    };
+
+    return okMessages([reply ? text(reply) : unknownFallbackMessage()], defer);
   } catch (e) {
-    console.error("banter 失敗", e.message);
-    return [unknownFallbackMessage()];
+    timing.totalMs = Date.now() - t0;
+    console.error("banter 失敗", e.message, JSON.stringify({ tag: "banter_timing", error: true, ...timing }));
+    return okMessages([unknownFallbackMessage()]);
   }
 }
 
