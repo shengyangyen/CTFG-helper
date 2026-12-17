@@ -102,7 +102,7 @@ export function pointsInGroupMessage() {
   return text("點數請私訊官方帳號查詢，輸入「我的點數」就會看到。");
 }
 export function helpMessage() {
-  return text(`我是中華益師益友協會官方帳號，在群組裡被 @ 才會回覆，不會主動發訊息。
+  return text(`我是中華益師益友協會官方帳號，在群組裡通常被 @ 才會回覆；幹部開聊時段內可直接說話，不必再 @。
 
 查詢時請 ${BOT_MENTION}，再接著輸入指令：
 行事曆：這個月的課程和活動

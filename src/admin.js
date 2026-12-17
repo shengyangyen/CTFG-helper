@@ -1,4 +1,5 @@
 import {
+  ensurePolicyFaqItems,
   loadFaqItems,
   normalizeFaqItem,
   normalizeReferenceUrls,
@@ -17,6 +18,7 @@ import {
   taipeiParts,
 } from "./banter-store.js";
 import { listBanterPersonas, getPersonaById } from "./banter-personas.js";
+import { openProactiveBanter } from "./proactive-banter.js";
 import {
   BIRTHDAY_NAMES,
   FORMAL_GROUP_ID,
@@ -262,15 +264,18 @@ function banterPage(cfg, usage, recentGroups) {
   const personaList = personas
     .map((p) => `<li><div class="meta"><b>${esc(p.name)}</b>（<code>${esc(p.id)}</code>）<small>${esc(p.blurb)}</small></div></li>`)
     .join("");
+  const allowOpts = (cfg.allowGroupIds || [])
+    .map((id) => `<option value="${esc(id)}">${esc(id)}</option>`)
+    .join("");
   return shell("群組抬槓", "banter", `
 <div class="card" id="banter-card">
-<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「上班」開 15 分鐘；@我＋「下班」手動結束。開場<strong>隨機抽一種人格並先自我介紹</strong>，同 session 鎖定到下班／逾時（逾時用該人格退場台詞）。N2 主動開聊本輪不做。時段為台北時間。</p>
+<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「上班」開 15 分鐘；@我＋「下班」手動結束。開場<strong>隨機抽一種人格並先自我介紹</strong>，同 session 鎖定到下班／逾時（逾時用該人格退場台詞）。主動開聊：下方按鈕會<strong>開 15 分鐘 session＋push 可續聊開場</strong>（不是被動一句閃過）。時段為台北時間。</p>
 <label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
 <p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
 <p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
 <label>六種抬槓人格</label>
 <ul class="list" style="margin:8px 0 12px">${personaList}</ul>
-<label for="forcePersonaId">強制測試人格（選了之後，下次「上班」固定用該人格；測完請改回隨機）</label>
+<label for="forcePersonaId">強制測試人格（選了之後，下次「上班」／主動開聊固定用該人格；測完請改回隨機）</label>
 <select id="forcePersonaId">${personaOpts}</select>
 <label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
 <ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
@@ -282,6 +287,16 @@ function banterPage(cfg, usage, recentGroups) {
 <button type="button" class="gray" id="add-window">＋新增時段</button>
 <button type="button" class="full" id="banter-save">儲存抬槓設定</button>
 <div id="banter-msg"></div>
+</div>
+<div class="card" id="proactive-card" style="margin-top:16px">
+<p class="sub" style="margin:0 0 12px"><b>主動開聊（手動）</b>：對白名單群 push 開場＋立刻進入 15 分鐘聊天模式，大家可免 @ 續聊。會消耗 LINE 推播額度。</p>
+<label for="proactive-group">目標 groupId</label>
+<select id="proactive-group">${allowOpts || '<option value="">（請先存白名單）</option>'}</select>
+<label for="proactive-topic">話題／鉤子（可空＝用預設續聊問句）</label>
+<textarea id="proactive-topic" class="plain" rows="4" placeholder="例：想聊課堂幽默…（可含連結）"></textarea>
+<label style="margin-top:8px"><input type="checkbox" id="proactive-dry"> dryRun（只組文＋開 session 狀態預覽，不 push）</label>
+<button type="button" class="full" id="proactive-go" style="margin-top:10px">送出主動開聊</button>
+<div id="proactive-msg"></div>
 </div>
 <script>
 const DOW = ['日','一','二','三','四','五','六'];
@@ -319,6 +334,25 @@ document.getElementById('banter-save').onclick = async () => {
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '儲存失敗');
     box.className = 'msg ok'; box.textContent = '已儲存抬槓設定' + (forcePersonaId ? '（強制人格：' + forcePersonaId + '）' : '（人格：隨機）') + '。';
+  } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
+};
+document.getElementById('proactive-go').onclick = async () => {
+  const box = document.getElementById('proactive-msg');
+  const groupId = document.getElementById('proactive-group').value.trim();
+  const topicText = document.getElementById('proactive-topic').value.trim();
+  const dryRun = document.getElementById('proactive-dry').checked;
+  const forcePersonaId = document.getElementById('forcePersonaId').value || '';
+  if (!groupId) { box.className = 'msg err'; box.textContent = '請選 groupId'; return; }
+  if (!dryRun && !confirm('確定要對此群 push 主動開聊？（會開 15 分鐘聊天模式）')) return;
+  try {
+    const res = await fetch('/admin/api/banter/proactive-open', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId, topicText, dryRun, personaId: forcePersonaId })
+    });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || r.skipped || '失敗');
+    box.className = 'msg ok';
+    box.textContent = (r.dryRun ? '[dryRun] ' : '已推播。') + '人格=' + (r.persona?.name || '') + '\\n\\n' + (r.text || '');
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 <\/script>`);
@@ -586,7 +620,7 @@ export async function handleAdmin(request, env, url, now = new Date()) {
   if (path === "/admin/faq" && request.method === "GET") {
     const gate = await requireModuleAccess(request, env, "faq", now.getTime());
     if (!gate.ok) return html(loginPage("", path), 401);
-    return html(faqPage(await loadFaqItems(env)));
+    return html(faqPage(await ensurePolicyFaqItems(env)));
   }
   if (path === "/admin/references" && request.method === "GET") {
     const gate = await requireModuleAccess(request, env, "references", now.getTime());
@@ -671,6 +705,33 @@ export async function handleAdmin(request, env, url, now = new Date()) {
       }
       const items = await saveFaqItems(env, normalized);
       return json({ ok: true, items });
+    }
+    if (path === "/admin/api/banter/proactive-open") {
+      await ensurePolicyFaqItems(env);
+      const groupId = String(body?.groupId || "").trim();
+      const topicText = String(body?.topicText || "").trim();
+      const dryRun = Boolean(body?.dryRun);
+      const personaId = String(body?.personaId || "").trim();
+      try {
+        const result = await openProactiveBanter(env, { groupId, topicText, dryRun, personaId }, now);
+        if (!result.ok) {
+          return json(
+            { error: result.skipped || "主動開聊失敗", skipped: result.skipped, windows: result.windows || null },
+            400,
+          );
+        }
+        return json({
+          ok: true,
+          dryRun: Boolean(result.dryRun),
+          groupId: result.groupId,
+          persona: result.persona,
+          text: result.text,
+          chatState: result.chatState,
+        });
+      } catch (e) {
+        console.error("proactive-open 失敗", e.message);
+        return json({ error: e.message || "主動開聊失敗" }, 502);
+      }
     }
     if (path === "/admin/api/banter/unknown/delete") {
       await deleteUnknownQuestion(env, String(body?.id ?? ""));

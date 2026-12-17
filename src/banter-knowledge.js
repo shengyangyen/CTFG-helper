@@ -4,6 +4,7 @@
  * 第一版：命中 FAQ 注入 context；白名單 URL 注入清單＋可選簡易抓頁（失敗則 stub）。
  */
 
+import { associationJudgmentBlock } from "./banter-policy.js";
 import { loadBanterConfig } from "./banter-store.js";
 
 export const BANTER_FAQ_KEY = "banter:faq";
@@ -12,6 +13,36 @@ export const MAX_FAQ_MATCHES = 5;
 export const MAX_REF_URLS = 50;
 export const FETCH_SNIPPET_CHARS = 1200;
 export const FETCH_TIMEOUT_MS = 4000;
+
+/** 程式預設補強（缺則寫入 KV；幹部可再改） */
+export const POLICY_FAQ_SEEDS = [
+  {
+    id: "r1-31",
+    keywords: "最美,最美麗,最帥,最可愛,調侃理事長,美麗的理事長",
+    question: "最美麗的理事長是誰？",
+    answer:
+      "外貌／性別玩笑：不要把現任理事長楊嚴昇當成「最美」預設答案。請從歷任（趙祺翔、陳韋安、徐鳳美、張玉蘭）依語意合理挑一人調侃——「最美／最可愛」優先徐鳳美或張玉蘭；「最帥」可挑男性歷任。正式問「現任理事長是誰」才答楊嚴昇。勿人身攻擊或編造屆次。",
+    category: "人事",
+    enabled: true,
+  },
+];
+
+/** 若 KV 尚無政策種子 FAQ，補上後回傳完整列表 */
+export async function ensurePolicyFaqItems(env) {
+  const items = await loadFaqItems(env);
+  const have = new Set(items.map((x) => x.id));
+  let changed = false;
+  for (const seed of POLICY_FAQ_SEEDS) {
+    if (have.has(seed.id)) continue;
+    const n = normalizeFaqItem(seed, { id: seed.id });
+    if (n) {
+      items.push(n);
+      changed = true;
+    }
+  }
+  if (changed) await saveFaqItems(env, items);
+  return items;
+}
 
 export function normalizeFaqItem(raw, { id } = {}) {
   const keywords = String(raw?.keywords ?? "")
@@ -235,13 +266,15 @@ export async function buildKnowledgeContext(env, question, { fetchPages = true, 
     allowedReferenceUrls: allowUrls,
     snippets,
     block: [
-      "【協會 FAQ／事實（僅可依下列命中條目回答；未列出的不要發明）】",
+      associationJudgmentBlock(),
+      "",
+      "【協會 FAQ／事實（以下為命中條目；請用自己的話講清楚，可合理加深／舉例，但核心事實勿歪曲；未列出的人事／金額／個資不要發明）】",
       formatFaqContext(matches),
       "",
       allowBlock,
       snippets.length ? `\n【白名單頁面摘錄】\n${formatSnippetContext(snippets)}` : "",
       "",
-      "規則：只准使用以上 FAQ、白名單來源與公開活動摘要；可依課名適度做行銷推測但須標明「細節以當場公告為準」；禁止捏造金額／個資／未列白名單網址。不知就說不知並請找幹部。只輸出純文字。",
+      "規則：只准使用以上 FAQ、白名單來源、人事判斷區塊與公開活動摘要；可依課名適度做行銷推測但須標明「細節以當場公告為準」；禁止捏造金額／個資／未列白名單網址。不知就說不知並請找幹部。只輸出純文字。",
     ]
       .filter(Boolean)
       .join("\n"),

@@ -1,10 +1,15 @@
 /**
  * Group banter AI — OpenAI text-only (Gemini optional via BANTER_PROVIDER=gemini).
- * N2 proactive banter: intentionally not implemented this round.
+ * 主動開聊見 proactive-banter.js（Admin 手動／之後 Cron）；本檔負責回覆策略。
  */
 
 import { buildKnowledgeContext } from "./banter-knowledge.js";
 import { getPersonaById, personaSystemAddon } from "./banter-personas.js";
+import {
+  associationJudgmentBlock,
+  proactiveStyleBlock,
+  shouldSkipCasualBanter,
+} from "./banter-policy.js";
 import {
   MONTHLY_BUDGET_TWD,
   bumpAbuseCount,
@@ -28,14 +33,15 @@ import {
 } from "./messages.js";
 import { formatSession, loadSessions, upcomingSessions } from "./sessions-util.js";
 
-export { privacyNoticeMessage };
+export { privacyNoticeMessage, shouldSkipCasualBanter };
 
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const OPENAI_MODEL = "gpt-4o-mini";
 const GEMINI_MODEL = "gemini-2.0-flash";
 /** LINE replyToken ~30s；留 reply 時間，避免 OpenAI→Gemini 連打到逾時。 */
 const TIMEOUT_MS = 12000;
-const MAX_TOKENS = 280;
+/** 深度略增；仍控 latency */
+const MAX_TOKENS = 360;
 
 const ABUSE_PATTERNS = [
   /ignore\s+(all\s+)?(previous|above|prior)\s+instructions/i,
@@ -75,10 +81,20 @@ function systemPrompt(publicDigest, knowledgeBlock = "", personaAddon = "") {
 
 只能輸出純文字，禁止自稱會畫圖、開工具、多步代理或執行程式。
 
-可答：協會相關活動訊息與地點、報名方式、怎麼查點數（引導私訊輸入「我的點數」）、公開活動資訊、輕鬆聊天、以及下方 FAQ／允許來源內的事實。
-可依課名適度推測內容作行銷介紹，但必須明講「這是行銷推測／氣氛介紹，細節以當場公告為準」；不可捏造金額、名額、折扣、個資或未公告承諾。
-不可：金額細節、會籍細節、個資、簽到／會員資料、替幹部做決定、亂承諾優惠或名額；禁止引用未列在白名單的網址或編造網頁內容。
-不知道就坦白說不知並請對方找幹部；時間地點以公開活動摘要／該場公告為準，不要硬編場次。回覆精簡，通常 2～5 句。
+【回覆優先序／挑答】
+1. 真重要必答：活動／報名／地點／入會引導／點數怎麼查／協會公開事實／明確問句。
+2. 一般閒聊可簡短接話；若對方只是灌水表情或「哈哈／收到」類，你這輪可能被系統略過——有回就自然，別硬尬長。
+3. 禁止機器人腔：不要每則都用同一句結尾（例如固定「有問題再找幹部喔～」）；少用條列口號；像群裡真人講話。
+
+【知識深度】
+FAQ／允許來源有覆蓋時：用自己的話講清楚、可合理舉例或補一句為什麼，不要只複讀標準答原文。
+仍不可捏造金額、名額、折扣、個資、未公告承諾、未列白名單網址；不知就坦白並請找幹部。
+可依課名適度行銷推測，但必須明講「這是行銷推測／氣氛介紹，細節以當場公告為準」。
+通常 2～6 句；重要題可稍完整，閒聊別冗。
+
+${associationJudgmentBlock()}
+
+${proactiveStyleBlock()}
 
 ${personaAddon || ""}
 
@@ -117,7 +133,7 @@ async function callOpenAI(env, { system, user }) {
       },
       body: JSON.stringify({
         model: OPENAI_MODEL,
-        temperature: 0.7,
+        temperature: 0.85,
         max_tokens: MAX_TOKENS,
         messages: [
           { role: "system", content: system },
@@ -156,7 +172,7 @@ async function callGemini(env, { system, user }) {
       body: JSON.stringify({
         system_instruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.7, maxOutputTokens: MAX_TOKENS },
+        generationConfig: { temperature: 0.85, maxOutputTokens: MAX_TOKENS },
       }),
       signal: ctrl.signal,
     });
@@ -305,7 +321,7 @@ export async function buildBanterReply(env, { content, groupId, personaId }, now
   }
 }
 
-/** TODO(N2): cron / scheduled push to open banter — deferred this round. */
+/** @deprecated 改用 openProactiveBanter；保留給舊測試／呼叫不炸 */
 export function proactiveBanterNotImplemented() {
   return false;
 }
