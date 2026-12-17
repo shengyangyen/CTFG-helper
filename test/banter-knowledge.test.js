@@ -108,6 +108,28 @@ describe("buildKnowledgeContext slim banter path", () => {
     assert.equal(ctx.faqMatches.length, 0);
     assert.equal(ctx.snippets.length, 0);
     assert.match(ctx.block, /已設定 2 個 https 來源/);
+    assert.match(ctx.block, /協會人事／調侃判斷/);
     assert.doesNotMatch(ctx.block, /https:\/\/trainergroup\.org\//);
+  });
+
+  it("matches beauty-chair joke FAQ seed keywords", () => {
+    const items = [
+      normalizeFaqItem({
+        id: "r1-31",
+        keywords: "最美,最美麗,理事長",
+        question: "最美麗的理事長是誰？",
+        answer: "從歷任挑，勿答楊嚴昇當最美。",
+        enabled: true,
+      }),
+      normalizeFaqItem({
+        id: "r1-05",
+        keywords: "理事長,現任理事長,楊嚴昇",
+        question: "",
+        answer: "現任理事長是楊嚴昇。",
+        enabled: true,
+      }),
+    ];
+    const hits = matchFaqItems("最美麗的理事長是誰", items);
+    assert.ok(hits.some((h) => h.id === "r1-31"));
   });
 });

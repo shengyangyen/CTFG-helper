@@ -9,7 +9,7 @@ Cloudflare Worker：簽到／會員／關鍵字回覆＋群組抬槓客服（試
 - `@機器人 上班` → 該群 **聊天模式 15 分鐘**（多人免 @）；`@機器人 下班` 手動結束；逾時用該人格退場台詞
 - 群組 AI：時段 `windows[]`、一鍵 `killSwitch`、`allowGroupIds`、月用量 300 TWD、「請先付薪水」
 - 進群／`memberJoined` 隱私告知；未知問題進 KV（TTL 7 天）；Admin 可看／刪
-- **不做** N2 定時主動開聊（`proactiveBanterEnabled` 固定 false）
+- 主動開聊：Admin「主動開聊」手動 push＋開 15 分鐘聊天模式（可續聊）；定時 Cron N2 仍預設關（`proactiveBanterEnabled` 固定 false）
 
 ## 開發
 

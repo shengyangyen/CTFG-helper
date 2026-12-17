@@ -1,4 +1,4 @@
-import { buildBanterReply } from "./banter.js";
+import { buildBanterReply, shouldSkipCasualBanter } from "./banter.js";
 import {
   getPersonaById,
   personaIntroMessage,
@@ -178,8 +178,13 @@ export async function buildReply(event, env, now = new Date()) {
   if (kw) return pack(withFarewell(await keywordReply(kw, { inGroup: true, src, env, now })));
 
   // 有 @ 或聊天模式中 → AI；白名單外靜默（有 @ 則給 help）
+  // 聊天模式內未 @：低密度閒聊可挑答略過（重要問題仍答）
   if (mentioned || chatActive) {
     if (!content) return pack(withFarewell(mentioned ? [helpMessage()] : null));
+    if (chatActive && !mentioned && shouldSkipCasualBanter(content, { mentioned: false })) {
+      console.log(JSON.stringify({ tag: "banter_skip_casual", len: content.length }));
+      return pack(withFarewell(null));
+    }
     const personaId = chatActive ? chat.state?.personaId : undefined;
     const banter = await buildBanterReply(env, { content, groupId, personaId }, now);
     if (banter?.messages) return pack(withFarewell(banter.messages), banter.defer);
