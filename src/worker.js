@@ -22,6 +22,7 @@ import {
   serveStoryClub1230Preview,
 } from "./story-club-1230.js";
 import { LINE_QUOTA_PATH, handleLineQuota } from "./line-quota.js";
+import { LINE_GROUP_MEMBERS_PATH, handleLineGroupMembersCount } from "./line-group-members.js";
 import { handleEvents } from "./bot.js";
 import { handleCheckin } from "./checkin.js";
 import { renderLiffPage } from "./liff-page.js";
@@ -139,6 +140,10 @@ export default {
       }
       if (url.pathname === LINE_QUOTA_PATH && request.method === "GET") {
         const result = await handleLineQuota(request, env);
+        return json(result.body, result.status, { "Cache-Control": "no-store" });
+      }
+      if (url.pathname === LINE_GROUP_MEMBERS_PATH && request.method === "GET") {
+        const result = await handleLineGroupMembersCount(request, env);
         return json(result.body, result.status, { "Cache-Control": "no-store" });
       }
       if (url.pathname === "/health") return new Response("ok");
