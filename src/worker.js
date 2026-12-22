@@ -13,6 +13,14 @@ import {
   serveTeacherBoost1227Asset,
   serveTeacherBoost1227Preview,
 } from "./teacher-boost-1227.js";
+import {
+  STORY_CLUB_1230_ASSET_PATH,
+  STORY_CLUB_1230_PREVIEW_PATH,
+  STORY_CLUB_1230_PUSH_PATH,
+  handleStoryClub1230Push,
+  serveStoryClub1230Asset,
+  serveStoryClub1230Preview,
+} from "./story-club-1230.js";
 import { handleEvents } from "./bot.js";
 import { handleCheckin } from "./checkin.js";
 import { renderLiffPage } from "./liff-page.js";
@@ -112,6 +120,20 @@ export default {
       }
       if (url.pathname === TEACHER_BOOST_1227_PUSH_PATH && request.method === "POST") {
         const result = await handleTeacherBoost1227Push(request, env);
+        return json(result.body, result.status);
+      }
+      if (url.pathname === STORY_CLUB_1230_ASSET_PATH && request.method === "GET") {
+        const res = await serveStoryClub1230Asset(env);
+        if (res) return res;
+        return new Response("1230 card asset not uploaded", { status: 404 });
+      }
+      if (url.pathname === STORY_CLUB_1230_PREVIEW_PATH && request.method === "GET") {
+        const res = await serveStoryClub1230Preview(env);
+        if (res) return res;
+        return new Response("1230 card preview not uploaded", { status: 404 });
+      }
+      if (url.pathname === STORY_CLUB_1230_PUSH_PATH && request.method === "POST") {
+        const result = await handleStoryClub1230Push(request, env);
         return json(result.body, result.status);
       }
       if (url.pathname === "/health") return new Response("ok");
