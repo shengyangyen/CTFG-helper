@@ -53,7 +53,11 @@ export async function pushMessage(env, to, messages) {
     console.error("push 失敗", res.status, text2.slice(0, 300));
     throw new HttpError(502, `LINE push 失敗（${res.status}）`);
   }
-  return true;
+  try {
+    return await res.json();
+  } catch {
+    return { ok: true };
+  }
 }
 export async function verifyIdToken(env, idToken) {
   if (!idToken) throw new HttpError(401, "缺少登入資訊，請從 LINE 內開啟簽到頁");
