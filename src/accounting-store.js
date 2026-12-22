@@ -190,11 +190,14 @@ export function assertPassword(password) {
   }
 }
 
+/** Cloudflare Workers WebCrypto：PBKDF2 iterations 上限 100000。 */
+export const PBKDF2_ITERATIONS = 100000;
+
 export async function hashPassword(password, saltB64) {
   const salt = Uint8Array.from(atob(saltB64), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("raw", enc.encode(String(password)), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
     key,
     256,
   );
@@ -229,6 +232,19 @@ export async function verifyUserPassword(user, password) {
   let d = 0;
   for (let i = 0; i < h.length; i++) d |= h.charCodeAt(i) ^ user.passwordHash.charCodeAt(i);
   return d === 0;
+}
+
+/** 變更密碼：換新 salt＋hash（回傳更新後的 user 物件，呼叫端負責 saveUsers）。 */
+export async function setUserPassword(user, newPassword) {
+  assertPassword(newPassword);
+  const salt = randomSaltB64();
+  const passwordHash = await hashPassword(newPassword, salt);
+  return {
+    ...user,
+    salt,
+    passwordHash,
+    passwordChangedAt: new Date().toISOString(),
+  };
 }
 
 /* ---------- chart of accounts + 2027 seed ---------- */
@@ -474,12 +490,20 @@ export async function saveBooks(env, books) {
   return putJson(env, KEYS.books, { books, updatedAt: new Date().toISOString() });
 }
 
+/** 金額欄位：空字串／缺省 → null（不預填 0）；有數字才入帳。 */
+export function parseOptionalMoney(value) {
+  if (value === "" || value == null) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n);
+}
+
 export function normalizeBook(input, { user, now = new Date() } = {}) {
   return {
     id: input.id || newId("book"),
     asOfDate: String(input.asOfDate || "").slice(0, 10),
-    cashBalance: Math.round(Number(input.cashBalance) || 0),
-    bankBalance: Math.round(Number(input.bankBalance) || 0),
+    cashBalance: parseOptionalMoney(input.cashBalance),
+    bankBalance: parseOptionalMoney(input.bankBalance),
     locked: Boolean(input.locked),
     lockedAt: input.locked ? input.lockedAt || now.toISOString() : null,
     lockedBy: input.locked ? input.lockedBy || user?.id || null : null,
@@ -487,6 +511,17 @@ export function normalizeBook(input, { user, now = new Date() } = {}) {
     createdAt: input.createdAt || now.toISOString(),
     updatedAt: now.toISOString(),
   };
+}
+
+/** 儀表／對帳：優先已鎖定基準，否則最新一本。 */
+export function pickReconBook(books) {
+  if (!Array.isArray(books) || !books.length) return null;
+  return books.find((b) => b.locked) || books[0] || null;
+}
+
+/** 銀行餘額是否已設定（含合法的 0）；未設定不顯示假數字。 */
+export function hasBankBalance(book) {
+  return book != null && book.bankBalance != null && Number.isFinite(Number(book.bankBalance));
 }
 
 /* ---------- member dues（會費對帳） ---------- */

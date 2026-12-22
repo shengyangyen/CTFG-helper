@@ -14,6 +14,7 @@ import {
   SYSTEM_CUTOFF,
   TXN_STATUS,
   TXN_STATUS_LABELS,
+  assertPassword,
   budgetProgress,
   canAdmin,
   canFinance,
@@ -24,6 +25,7 @@ import {
   ensureSeeded,
   findUser,
   getVoucher,
+  hasBankBalance,
   loadAccounts,
   loadBooks,
   loadDues,
@@ -39,6 +41,8 @@ import {
   normalizeImportBatch,
   normalizeImportLine,
   normalizeTxnInput,
+  parseOptionalMoney,
+  pickReconBook,
   publicUser,
   putVoucher,
   saveAccounts,
@@ -49,6 +53,7 @@ import {
   saveMeta,
   saveTxns,
   saveUsers,
+  setUserPassword,
   verifyUserPassword,
 } from "./accounting-store.js";
 import { HttpError } from "./line.js";
@@ -104,6 +109,16 @@ button.full{width:100%;margin-top:14px} .btn.gray,button.gray{background:#e8ebe7
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .stat b{display:block;font-size:22px;margin-top:4px} .stat span{color:var(--muted);font-size:13px}
+.bank-hero{background:linear-gradient(135deg,#1f6b4a 0%,#2a8f63 55%,#1a5a3e 100%);color:#fff;border-radius:16px;padding:18px 20px;margin:0 0 16px;box-shadow:0 2px 8px rgba(31,107,74,.25)}
+.bank-hero .label{font-size:13px;opacity:.9;letter-spacing:.04em}
+.bank-hero .amt{font-size:34px;font-weight:800;margin:4px 0 2px;letter-spacing:.02em}
+.bank-hero .meta{font-size:13px;opacity:.85}
+.bank-hero.unset{background:var(--card);color:var(--ink);border:1px dashed var(--line);box-shadow:none}
+.bank-hero.unset .amt{font-size:20px;font-weight:700;color:var(--muted)}
+.bank-hero .bank-form{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:12px}
+.bank-hero .bank-form label{margin:0;font-size:13px;color:inherit}
+.bank-hero .bank-form input{width:auto;min-width:140px;max-width:220px}
+.bank-hero.unset .bank-form label{color:var(--ink)}
 table{width:100%;border-collapse:collapse;font-size:14px} th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:700} .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:6px;background:#fff4d6;color:var(--warn);margin-right:4px}
 .tag.green{background:#e7f8ee;color:#05683a} .tag.red{background:#fdecec;color:var(--bad)} .tag.blue{background:#e8f0ff;color:#1a4a9c}
@@ -122,6 +137,7 @@ const NAV = [
   { id: "bank", path: "/accounting/bank", title: "銀行／活動通" },
   { id: "accounts", path: "/accounting/accounts", title: "科目預算" },
   { id: "users", path: "/accounting/users", title: "帳號", adminOnly: true },
+  { id: "password", path: "/accounting/password", title: "變更密碼" },
 ];
 
 function shell(title, activeId, user, body) {
@@ -134,11 +150,30 @@ function shell(title, activeId, user, body) {
     `<div class="top"><div>
 <p class="sub" style="margin:0">協會帳務對帳｜截止 ${esc(SYSTEM_CUTOFF)} 起新系統</p>
 <h1>${esc(title)}</h1>
-<p class="sub">${esc(user?.displayName || user?.username || "")}${roles ? `（${esc(roles)}）` : ""}</p>
+<p class="sub">${esc(user?.displayName || user?.username || "")}${roles ? `（${esc(roles)}）` : ""} · <a href="/accounting/password">變更密碼</a></p>
 </div>
 <form method="post" action="/accounting/logout"><button class="gray" type="submit">登出</button></form></div>
 <nav class="nav" aria-label="帳務導覽">${nav}</nav>
 ${body}`,
+  );
+}
+
+function passwordPage(user, { error = "", ok = "" } = {}) {
+  return shell(
+    "變更密碼",
+    "password",
+    user,
+    `<div class="card" style="max-width:420px">
+<p class="sub" style="margin-top:0">帳號 <b>${esc(user.username)}</b>。變更後請用新密碼登入；目前工作階段仍有效直到登出。</p>
+<form method="post" action="/accounting/password">
+<label>目前密碼</label><input name="currentPassword" type="password" required autocomplete="current-password" autofocus>
+<label>新密碼</label><input name="newPassword" type="password" required autocomplete="new-password">
+<label>確認新密碼</label><input name="newPassword2" type="password" required autocomplete="new-password">
+<button class="full" type="submit">更新密碼</button>
+</form>
+${ok ? `<div class="msg ok">${esc(ok)}</div>` : ""}
+${error ? `<div class="msg err">${esc(error)}</div>` : ""}
+</div>`,
   );
 }
 
@@ -235,29 +270,107 @@ function statusTag(status) {
   return `<span class="tag ${cls}">${esc(label)}</span>`;
 }
 
+function bankHero(user, books) {
+  const book = pickReconBook(books);
+  const canEdit = canFinance(user) || canAdmin(user);
+  const set = hasBankBalance(book);
+  if (set) {
+    const meta = [
+      book.asOfDate ? `基準日 ${esc(book.asOfDate)}` : "",
+      book.locked ? "已鎖定" : "未鎖定",
+      canEdit ? `<a href="/accounting/dues" style="color:inherit;text-decoration:underline;opacity:.95">會費對帳調整</a>` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return `<div class="bank-hero" id="bank-balance-top" data-bank-balance="${esc(String(book.bankBalance))}">
+<div class="label">銀行餘額</div>
+<div class="amt">NT$ ${fmtMoney(book.bankBalance)}</div>
+<div class="meta">${meta}</div>
+${
+  canEdit
+    ? `<form class="bank-form" id="bank-balance-form">
+<label>更新餘額 <input name="bankBalance" type="number" step="1" value="${esc(String(book.bankBalance))}" required></label>
+<button type="submit">儲存</button>
+</form>
+<div id="bank-balance-msg"></div>
+<script>
+document.getElementById('bank-balance-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const res = await fetch('/accounting/api/bank-balance', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ bankBalance: fd.get('bankBalance') })
+  });
+  const r = await res.json();
+  const msg = document.getElementById('bank-balance-msg');
+  if (!res.ok) { msg.className='msg err'; msg.textContent=r.error||'失敗'; return; }
+  location.reload();
+};
+<\/script>`
+    : ""
+}
+</div>`;
+  }
+  const edit = canEdit
+    ? `<form class="bank-form" id="bank-balance-form">
+<label>銀行餘額 <input name="bankBalance" type="number" step="1" placeholder="待填入" required></label>
+<label>基準日 <input name="asOfDate" type="date" value="${esc(book?.asOfDate || "")}"></label>
+<button type="submit">儲存</button>
+</form>
+<p class="sub" style="margin:8px 0 0;opacity:.85">不預填數字；你提供金額後再存。亦可至「會費對帳」鎖定完整基準。</p>
+<div id="bank-balance-msg"></div>
+<script>
+document.getElementById('bank-balance-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const body = { bankBalance: fd.get('bankBalance') };
+  const d = fd.get('asOfDate');
+  if (d) body.asOfDate = d;
+  const res = await fetch('/accounting/api/bank-balance', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  });
+  const r = await res.json();
+  const msg = document.getElementById('bank-balance-msg');
+  if (!res.ok) { msg.className='msg err'; msg.textContent=r.error||'失敗'; return; }
+  location.reload();
+};
+<\/script>`
+    : `<p class="sub" style="margin:8px 0 0">請帳務 Admin／財務在此或「會費對帳」設定，目前不顯示估算值。</p>`;
+  return `<div class="bank-hero unset" id="bank-balance-top" data-bank-balance="">
+<div class="label">銀行餘額</div>
+<div class="amt">尚未設定</div>
+${edit}
+</div>`;
+}
+
 function dashPage(user, progress, books, dues, lines) {
-  const locked = books.find((b) => b.locked) || books[0];
+  const locked = pickReconBook(books);
   const investDues = dues.filter((d) => d.status === "investigate").length;
   const unmatched = lines.filter((l) => l.status === "unmatched").length;
   const pct = (a, b) => (b > 0 ? Math.min(100, Math.round((a / b) * 100)) : 0);
   const incP = pct(progress.incomeActual, progress.incomeBudget);
   const expP = pct(progress.expenseActual, progress.expenseBudget);
+  const cashLabel =
+    locked && locked.cashBalance != null ? `現金 ${fmtMoney(locked.cashBalance)}` : "現金未設定";
+  const bankLabel = hasBankBalance(locked) ? `銀行 ${fmtMoney(locked.bankBalance)}` : "銀行未設定";
   return shell(
     "預算達成儀表",
     "dash",
     user,
-    `<div class="grid">
-<div class="stat"><span>${esc(String(progress.year))} 收入（已入帳）</span><b>${fmtMoney(progress.incomeActual)}</b>
+    `${bankHero(user, books)}
+<div class="grid">
+<div class="stat"><span>${esc(String(progress.year))} 收入（實支）</span><b>${fmtMoney(progress.incomeActual)}</b>
 <div class="bar"><i style="width:${incP}%"></i></div><span>預算 ${fmtMoney(progress.incomeBudget)}（${incP}%）</span></div>
-<div class="stat"><span>${esc(String(progress.year))} 支出（已撥／已付）</span><b>${fmtMoney(progress.expenseActual)}</b>
+<div class="stat"><span>${esc(String(progress.year))} 支出（實支）</span><b>${fmtMoney(progress.expenseActual)}</b>
 <div class="bar"><i style="width:${expP}%"></i></div><span>預算 ${fmtMoney(progress.expenseBudget)}（${expP}%）</span></div>
-<div class="stat"><span>對帳基準</span><b>${locked ? esc(locked.asOfDate) : "未鎖定"}</b>
-<span>${locked ? `現金 ${fmtMoney(locked.cashBalance)}｜銀行 ${fmtMoney(locked.bankBalance)}` : "請至會費／銀行區設定"}</span></div>
+<div class="stat"><span>對帳基準</span><b>${locked?.asOfDate ? esc(locked.asOfDate) : "未鎖定"}</b>
+<span>${locked ? `${cashLabel}｜${bankLabel}` : "請於頂欄或會費對帳設定"}</span></div>
 <div class="stat"><span>待查／未配對</span><b>${investDues} / ${unmatched}</b><span>會費待查｜銀行明細未配對</span></div>
 </div>
 <h2>科目達成</h2>
 <div class="card" style="overflow:auto"><table>
-<thead><tr><th>科目</th><th>預算</th><th>已入帳</th><th>待審</th><th></th></tr></thead>
+<thead><tr><th>科目</th><th>預算</th><th>實支</th><th>待審</th><th></th></tr></thead>
 <tbody>${progress.rows
       .map((r) => {
         const p = pct(r.actual, r.budgetAmount);
@@ -805,6 +918,34 @@ export async function handleAccounting(request, env, url) {
     return redirect("/accounting", { "Set-Cookie": clearCookie() });
   }
 
+  if (path === "/accounting/password" && method === "POST") {
+    const sessionUser = await readSession(request, env);
+    if (!sessionUser) return html(loginPage("請先登入"), 401);
+    if (!sameOrigin(request)) return html(passwordPage(sessionUser, { error: "來源不符" }), 403);
+    const body = await parseBody(request);
+    const all = await loadUsers(env);
+    const idx = all.findIndex((u) => u.id === sessionUser.id);
+    if (idx < 0) return html(loginPage("請先登入"), 401);
+    const full = all[idx];
+    if (!(await verifyUserPassword(full, body.currentPassword))) {
+      return html(passwordPage(sessionUser, { error: "目前密碼不對" }), 401);
+    }
+    if (String(body.newPassword || "") !== String(body.newPassword2 || "")) {
+      return html(passwordPage(sessionUser, { error: "兩次新密碼不一致" }), 400);
+    }
+    try {
+      assertPassword(body.newPassword);
+    } catch (e) {
+      return html(passwordPage(sessionUser, { error: e.message || "密碼不可為空" }), 400);
+    }
+    if (String(body.newPassword) === String(body.currentPassword || "")) {
+      return html(passwordPage(sessionUser, { error: "新密碼不可與目前密碼相同" }), 400);
+    }
+    all[idx] = await setUserPassword(full, body.newPassword);
+    await saveUsers(env, all);
+    return html(passwordPage(sessionUser, { ok: "密碼已更新。下次登入請使用新密碼。" }));
+  }
+
   // voucher binary
   if (path.startsWith("/accounting/voucher/") && method === "GET") {
     const user = await readSession(request, env);
@@ -929,6 +1070,33 @@ export async function handleAccounting(request, env, url) {
         return json({ ok: true, user: publicUser(nu) });
       }
 
+      if (path === "/accounting/api/bank-balance") {
+        if (!canFinance(user) && !canAdmin(user)) return json({ error: "無權" }, 403);
+        const body = await parseBody(request);
+        const bankBalance = parseOptionalMoney(body.bankBalance);
+        if (bankBalance == null) return json({ error: "請填銀行餘額（不預填；需你提供數字）" }, 400);
+        const books = await loadBooks(env);
+        const existing = pickReconBook(books);
+        const asOfDate = String(body.asOfDate || existing?.asOfDate || taipeiDate()).slice(0, 10);
+        const book = normalizeBook(
+          {
+            ...(existing || {}),
+            asOfDate,
+            cashBalance: existing ? existing.cashBalance : body.cashBalance,
+            bankBalance,
+            locked: existing ? existing.locked : false,
+            lockedAt: existing?.lockedAt,
+            lockedBy: existing?.lockedBy,
+            note: existing?.note || body.note || "",
+            id: existing?.id,
+            createdAt: existing?.createdAt,
+          },
+          { user },
+        );
+        await saveBooks(env, [book, ...books.filter((b) => b.id !== book.id)]);
+        return json({ ok: true, book });
+      }
+
       if (path === "/accounting/api/books") {
         if (!canFinance(user) && !canAdmin(user)) return json({ error: "無權" }, 403);
         const body = await parseBody(request);
@@ -1023,6 +1191,7 @@ export async function handleAccounting(request, env, url) {
   if (path === "/accounting/bank" && method === "GET") return html(bankPage(user, batches, lines, txns, accounts));
   if (path === "/accounting/accounts" && method === "GET") return html(accountsPage(user, accounts));
   if (path === "/accounting/users" && method === "GET") return html(usersPage(user, users));
+  if (path === "/accounting/password" && method === "GET") return html(passwordPage(user));
 
   return html(shell("找不到", "dash", user, `<div class="card"><p><a href="/accounting">回儀表板</a></p></div>`), 404);
 }
