@@ -5,6 +5,14 @@ import {
   runBirthdayOneshot,
   serveBirthdayAsset,
 } from "./birthday-oneshot.js";
+import {
+  TEACHER_BOOST_1227_ASSET_PATH,
+  TEACHER_BOOST_1227_PREVIEW_PATH,
+  TEACHER_BOOST_1227_PUSH_PATH,
+  handleTeacherBoost1227Push,
+  serveTeacherBoost1227Asset,
+  serveTeacherBoost1227Preview,
+} from "./teacher-boost-1227.js";
 import { handleEvents } from "./bot.js";
 import { handleCheckin } from "./checkin.js";
 import { renderLiffPage } from "./liff-page.js";
@@ -91,6 +99,20 @@ export default {
         const res = await serveBirthdayAsset(env);
         if (res) return res;
         return new Response("birthday asset not uploaded", { status: 404 });
+      }
+      if (url.pathname === TEACHER_BOOST_1227_ASSET_PATH && request.method === "GET") {
+        const res = await serveTeacherBoost1227Asset(env);
+        if (res) return res;
+        return new Response("1227 card asset not uploaded", { status: 404 });
+      }
+      if (url.pathname === TEACHER_BOOST_1227_PREVIEW_PATH && request.method === "GET") {
+        const res = await serveTeacherBoost1227Preview(env);
+        if (res) return res;
+        return new Response("1227 card preview not uploaded", { status: 404 });
+      }
+      if (url.pathname === TEACHER_BOOST_1227_PUSH_PATH && request.method === "POST") {
+        const result = await handleTeacherBoost1227Push(request, env);
+        return json(result.body, result.status);
       }
       if (url.pathname === "/health") return new Response("ok");
       if ((url.pathname === "/" || url.pathname === "") && request.method === "GET") {
