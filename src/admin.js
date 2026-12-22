@@ -1,6 +1,5 @@
 import {
   ensurePolicyFaqItems,
-  loadFaqItems,
   normalizeFaqItem,
   normalizeReferenceUrls,
   saveFaqItems,
@@ -28,8 +27,29 @@ import {
   runBirthdayOneshot,
   saveBirthdayOneshotState,
 } from "./birthday-oneshot.js";
+import { announcePageBody } from "./admin-announce.js";
+import {
+  announceConsoleState,
+  cancelAnnounceJob,
+  clearAnnounceImage,
+  listAnnounceJobs,
+  loadAnnounceDraft,
+  previewAnnounce,
+  pushAnnounceFormal,
+  pushAnnounceTest,
+  saveAnnounceCopy,
+  scheduleAnnounce,
+  storeAnnounceImages,
+} from "./announce.js";
 import { HttpError } from "./line.js";
 import { liffUrl } from "./messages.js";
+import {
+  allowIdsFromOperatorKeys,
+  extraAllowIds,
+  groupName,
+  operatorKeysFromAllowIds,
+  resolveGroupKey,
+} from "./operator-groups.js";
 import { qrMatrix, qrSvg } from "./qr.js";
 import { setupRichMenu } from "./richmenu.js";
 import {
@@ -52,6 +72,13 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
  */
 export const ADMIN_MODULES = [
   {
+    id: "announce",
+    path: "/admin/announce",
+    title: "發公告",
+    hint: "寫文字、上傳圖卡、預覽、先測後發、排程",
+    authEnvKey: "ADMIN_PAGE_ANNOUNCE_PASSWORD",
+  },
+  {
     id: "checkin",
     path: "/admin/checkin",
     title: "簽到／活動",
@@ -61,29 +88,29 @@ export const ADMIN_MODULES = [
   {
     id: "banter",
     path: "/admin/banter",
-    title: "群組抬槓",
-    hint: "一鍵關閉、groupId 白名單、時段、用量",
+    title: "群組聊天",
+    hint: "開關、哪些群可聊、聊天時段",
     authEnvKey: "ADMIN_PAGE_BANTER_PASSWORD",
   },
   {
     id: "faq",
     path: "/admin/faq",
-    title: "協會知識庫 FAQ",
-    hint: "關鍵字／問題、標準答、類別、啟用",
+    title: "常見問答",
+    hint: "大家可能會問的問題，以及建議怎麼回答",
     authEnvKey: "ADMIN_PAGE_FAQ_PASSWORD",
   },
   {
     id: "references",
     path: "/admin/references",
     title: "允許參考網站",
-    hint: "官網＋講師個人頁（幹部逐一加 https）；空白＝禁止外部網頁",
+    hint: "機器人回答時可以參考的網頁",
     authEnvKey: "ADMIN_PAGE_REFERENCES_PASSWORD",
   },
   {
     id: "unknown",
     path: "/admin/unknown",
     title: "未知問題／工具",
-    hint: "近 7 天未知問題、圖文選單",
+    hint: "近 7 天答不出的問題、圖文選單",
     authEnvKey: "ADMIN_PAGE_UNKNOWN_PASSWORD",
   },
 ];
@@ -146,6 +173,8 @@ h1{font-size:24px;margin:8px 0 4px} h2{font-size:18px;margin:20px 0 8px} .sub{co
 .card{background:#fff;border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
 label{display:block;font-weight:700;margin:14px 0 6px} .hint{font-weight:400;color:#888;font-size:14px}
 input,select{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px;background:#fff}
+input[type=checkbox],input[type=radio]{width:auto;min-width:18px;height:18px;padding:0;margin:0;flex:0 0 auto}
+label:has(> input[type=checkbox]),label:has(> input[type=radio]){display:flex;align-items:flex-start;gap:8px;font-weight:700}
 button,.btn{display:inline-block;font:inherit;font-weight:700;padding:12px 18px;border:0;border-radius:12px;background:#06c755;color:#fff;text-decoration:none;cursor:pointer}
 button.full{width:100%;margin-top:20px} .btn.gray,button.gray{background:#e9ecea;color:#333} button.red{background:#fdecec;color:#a11}
 .msg{margin-top:12px;padding:12px;border-radius:10px;white-space:pre-line} .err{background:#fdecec;color:#a11} .ok{background:#e7f8ee;color:#05683a}
@@ -162,6 +191,13 @@ ul.list{list-style:none;padding:0;margin:0} ul.list li{background:#fff;border-ra
 .mod-link span{color:#666;font-size:14px}
 textarea.plain{width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px}
 .crumb{font-size:14px;margin:0 0 8px}.crumb a{color:#05683a;text-decoration:none}
+.steps{margin:0;padding-left:22px;color:#444;line-height:1.7}
+.preview-box{margin-top:12px}
+.preview-box img{max-width:100%;border-radius:12px;display:block;margin:8px 0}
+.preview-text{white-space:pre-wrap;font:inherit;background:#f6f7f5;padding:12px;border-radius:10px}
+.choice-row{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 4px}
+.choice{display:flex;align-items:center;gap:8px;font-weight:700;background:#f6f7f5;border-radius:10px;padding:10px 12px}
+.choice input{width:auto}
 </style></head><body><main>${body}</main></body></html>`;
 }
 
@@ -181,13 +217,13 @@ ${activeId ? navHtml(activeId) : ""}`;
 
 function loginPage(error, nextPath = "/admin") {
   const next = esc(nextPath || "/admin");
-  return page("LINE 管理登入", `<h1>LINE Bot 管理登入</h1><p class="sub">中華益師益友協會｜與帳務系統分開</p>
+  return page("管理登入", `<h1>協會 LINE 管理登入</h1><p class="sub">中華益師益友協會｜與帳務系統分開</p>
 <form class="card" method="post" action="/admin/login">
 <input type="hidden" name="next" value="${next}">
 <label for="pw">管理密碼</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
 <button class="full" type="submit">登入</button>
 ${error ? `<div class="msg err">${esc(error)}</div>` : ""}
-<p class="sub" style="margin-top:16px">之後可為各子頁另設密碼（結構已預留）。<br><a href="/">← 回系統入口</a></p>
+<p class="sub" style="margin-top:16px">登入後可以發公告、開關群組聊天、編輯常見問答。<br><a href="/">← 回系統入口</a></p>
 </form>`);
 }
 
@@ -195,8 +231,8 @@ function indexPage() {
   const links = ADMIN_MODULES.map((m) =>
     `<a class="mod-link" href="${m.path}"><b>${esc(m.title)}</b><span>${esc(m.hint)}</span></a>`,
   ).join("");
-  return shell("LINE Bot 管理目錄", null, `<div class="mod-grid">${links}</div>
-<p class="sub" style="margin-top:16px">此區僅 LINE Bot 相關模組。協會帳務請走獨立入口 <a href="/">系統入口</a> →「協會帳務系統」（路徑 <code>/accounting</code>），帳號與本區密碼分開。</p>`);
+  return shell("管理目錄", null, `<p class="sub">請選要做的事。日常最常用的是「發公告」。</p><div class="mod-grid">${links}</div>
+<p class="sub" style="margin-top:16px">協會帳務請走 <a href="/">系統入口</a> 的「協會帳務系統」，帳號與這裡分開。</p>`);
 }
 
 function checkinPage(sessions, today) {
@@ -249,8 +285,13 @@ document.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('cli
 
 function banterPage(cfg, usage, recentGroups) {
   const windowsJson = JSON.stringify(cfg.windows || []).replace(/</g, "\\u003c");
-  const allowText = esc((cfg.allowGroupIds || []).join("\n"));
-  const recentRows = recentGroups.map((g) => `<li><div class="meta"><b><code>${esc(g.groupId)}</code></b><small>${esc(g.at || "")}</small></div></li>`).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
+  const allowKeys = operatorKeysFromAllowIds(cfg.allowGroupIds || []);
+  const extras = extraAllowIds(cfg.allowGroupIds || []);
+  const recentNamed = recentGroups.map((g) => {
+    const named = groupName(g.groupId);
+    const label = named === "未命名群組" ? "最近出現的其他群" : named;
+    return `<li><div class="meta"><b>${esc(label)}</b><small>${esc(g.at || "")}</small></div></li>`;
+  }).join("") || "<li>尚無（請在目標群傳一則訊息後重新整理）</li>";
   const personas = listBanterPersonas();
   const forceId = String(cfg.forcePersonaId || "");
   const personaOpts = [`<option value="">（隨機）</option>`]
@@ -262,39 +303,51 @@ function banterPage(cfg, usage, recentGroups) {
     )
     .join("");
   const personaList = personas
-    .map((p) => `<li><div class="meta"><b>${esc(p.name)}</b>（<code>${esc(p.id)}</code>）<small>${esc(p.blurb)}</small></div></li>`)
+    .map((p) => `<li><div class="meta"><b>${esc(p.name)}</b><small>${esc(p.blurb)}</small></div></li>`)
     .join("");
-  const allowOpts = (cfg.allowGroupIds || [])
-    .map((id) => `<option value="${esc(id)}">${esc(id)}</option>`)
-    .join("");
-  return shell("群組抬槓", "banter", `
+  const allowOpts = [
+    allowKeys.includes("test") ? `<option value="test">測試群</option>` : "",
+    allowKeys.includes("formal") ? `<option value="formal">正式群</option>` : "",
+  ].join("");
+  const extraNote = extras.length
+    ? `<p class="sub">另外還有 ${extras.length} 個未命名群組維持原本開關，這頁不會拿掉。</p>`
+    : "";
+  return shell("群組聊天", "banter", `
 <div class="card" id="banter-card">
-<p class="sub" style="margin:0 0 12px">聊天模式：群內 @我＋「上班」開 15 分鐘；@我＋「下班」手動結束。開場<strong>隨機抽一種人格並先自我介紹</strong>，同 session 鎖定到下班／逾時（逾時用該人格退場台詞）。主動開聊：下方按鈕會<strong>開 15 分鐘 session＋push 可續聊開場</strong>（不是被動一句閃過）。時段為台北時間。</p>
-<label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 一鍵關閉（勾選＝不打 AI，回「現在不在服務時段」）</label>
-<p class="sub">本月用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} TWD（${esc(String(usage.calls ?? 0))} 次呼叫）｜答不出 ${esc(String(cfg.closedCount ?? 0))}｜冷處理 ${esc(String(cfg.abuseCount ?? 0))}</p>
-<p class="sub">目前時段字串：${esc(formatWindows(cfg.windows || []))}</p>
-<label>六種抬槓人格</label>
-<ul class="list" style="margin:8px 0 12px">${personaList}</ul>
-<label for="forcePersonaId">強制測試人格（選了之後，下次「上班」／主動開聊固定用該人格；測完請改回隨機）</label>
-<select id="forcePersonaId">${personaOpts}</select>
-<label>最近出現的 groupId（只存 ID，TTL 7 天）</label>
-<ul class="list" style="margin:8px 0 12px">${recentRows}</ul>
-<label for="allowGroupIds">白名單 groupId（一行一個；空白＝全關 AI）</label>
-<textarea id="allowGroupIds" class="plain" rows="3">${allowText}</textarea>
-<label>時段（多段）</label>
+<p class="sub" style="margin:0 0 12px">群組裡跟機器人說「上班」，會開始約 15 分鐘聊天；說「下班」可提前結束。時間一律用台北時間。機器人只回文字，不會畫圖。</p>
+<label><input type="checkbox" id="killSwitch" ${cfg.killSwitch ? "checked" : ""}> 暫停群組聊天（勾選後，機器人暫時不聊天）</label>
+<p class="sub">本月聊天用量：約 ${esc(String(usage.spendTwd ?? 0))} / ${MONTHLY_BUDGET_TWD} 元（${esc(String(usage.calls ?? 0))} 次）｜答不出 ${esc(String(cfg.closedCount ?? 0))} 次｜先不回 ${esc(String(cfg.abuseCount ?? 0))} 次</p>
+<p class="sub">目前聊天時段：${esc(formatWindows(cfg.windows || []))}</p>
+<label>哪些群可以聊天</label>
+<div class="choice-row">
+<label class="choice"><input type="checkbox" id="allow-test" ${allowKeys.includes("test") ? "checked" : ""}> 測試群</label>
+<label class="choice"><input type="checkbox" id="allow-formal" ${allowKeys.includes("formal") ? "checked" : ""}> 正式群</label>
+</div>
+<p class="sub">兩個都不勾＝全部暫停聊天。不必填群組代碼。</p>
+${extraNote}
+<label>最近有訊息的群</label>
+<ul class="list" style="margin:8px 0 12px">${recentNamed}</ul>
+<label>聊天時段（可設多段）</label>
 <div id="windows"></div>
 <script type="application/json" id="windows-init">${windowsJson}</script>
 <button type="button" class="gray" id="add-window">＋新增時段</button>
-<button type="button" class="full" id="banter-save">儲存抬槓設定</button>
+<details style="margin-top:16px">
+<summary>進階：聊天角色（平常可略過）</summary>
+<label>目前可用的聊天角色</label>
+<ul class="list" style="margin:8px 0 12px">${personaList}</ul>
+<label for="forcePersonaId">測試時固定用某個角色（測完請改回隨機）</label>
+<select id="forcePersonaId">${personaOpts}</select>
+</details>
+<button type="button" class="full" id="banter-save">儲存聊天設定</button>
 <div id="banter-msg"></div>
 </div>
 <div class="card" id="proactive-card" style="margin-top:16px">
-<p class="sub" style="margin:0 0 12px"><b>主動開聊（手動）</b>：對白名單群 push 開場＋立刻進入 15 分鐘聊天模式，大家可免 @ 續聊。會消耗 LINE 推播額度。</p>
-<label for="proactive-group">目標 groupId</label>
-<select id="proactive-group">${allowOpts || '<option value="">（請先存白名單）</option>'}</select>
-<label for="proactive-topic">話題／鉤子（可空＝用預設續聊問句）</label>
-<textarea id="proactive-topic" class="plain" rows="4" placeholder="例：想聊課堂幽默…（可含連結）"></textarea>
-<label style="margin-top:8px"><input type="checkbox" id="proactive-dry"> dryRun（只組文＋開 session 狀態預覽，不 push）</label>
+<p class="sub" style="margin:0 0 12px"><b>主動開聊</b>：讓機器人先在選定的群說一句開場，接著 15 分鐘內大家可以直接聊。會用到 LINE 推播額度。這一步只傳文字，不傳圖卡。</p>
+<label for="proactive-group">要開聊的群</label>
+<select id="proactive-group">${allowOpts || '<option value="">（請先勾選可聊天的群並儲存）</option>'}</select>
+<label for="proactive-topic">想聊的主題（可空白，系統會用預設問句）</label>
+<textarea id="proactive-topic" class="plain" rows="4" placeholder="例如：想聊聊課堂上怎麼帶氣氛"></textarea>
+<label style="margin-top:8px"><input type="checkbox" id="proactive-dry"> 只預覽，先不要真的發出</label>
 <button type="button" class="full" id="proactive-go" style="margin-top:10px">送出主動開聊</button>
 <div id="proactive-msg"></div>
 </div>
@@ -324,35 +377,38 @@ document.getElementById('banter-save').onclick = async () => {
     start: row.querySelector('[data-k=start]').value,
     end: row.querySelector('[data-k=end]').value,
   }));
-  const allowGroupIds = document.getElementById('allowGroupIds').value.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+  const allowGroupKeys = [];
+  if (document.getElementById('allow-test').checked) allowGroupKeys.push('test');
+  if (document.getElementById('allow-formal').checked) allowGroupKeys.push('formal');
   const forcePersonaId = document.getElementById('forcePersonaId').value || '';
   try {
     const res = await fetch('/admin/api/banter', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupIds, forcePersonaId })
+      body: JSON.stringify({ killSwitch: document.getElementById('killSwitch').checked, windows, allowGroupKeys, forcePersonaId })
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '儲存失敗');
-    box.className = 'msg ok'; box.textContent = '已儲存抬槓設定' + (forcePersonaId ? '（強制人格：' + forcePersonaId + '）' : '（人格：隨機）') + '。';
+    box.className = 'msg ok'; box.textContent = '已儲存聊天設定。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 document.getElementById('proactive-go').onclick = async () => {
   const box = document.getElementById('proactive-msg');
-  const groupId = document.getElementById('proactive-group').value.trim();
+  const groupKey = document.getElementById('proactive-group').value.trim();
   const topicText = document.getElementById('proactive-topic').value.trim();
   const dryRun = document.getElementById('proactive-dry').checked;
   const forcePersonaId = document.getElementById('forcePersonaId').value || '';
-  if (!groupId) { box.className = 'msg err'; box.textContent = '請選 groupId'; return; }
-  if (!dryRun && !confirm('確定要對此群 push 主動開聊？（會開 15 分鐘聊天模式）')) return;
+  if (!groupKey) { box.className = 'msg err'; box.textContent = '請先選擇要開聊的群'; return; }
+  const groupLabel = groupKey === 'formal' ? '正式群' : '測試群';
+  if (!dryRun && !confirm('確定要在「' + groupLabel + '」主動開聊？接下來約 15 分鐘大家可以直接聊。')) return;
   try {
     const res = await fetch('/admin/api/banter/proactive-open', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ groupId, topicText, dryRun, personaId: forcePersonaId })
+      body: JSON.stringify({ groupKey, topicText, dryRun, personaId: forcePersonaId })
     });
     const r = await res.json();
-    if (!res.ok) throw new Error(r.error || r.skipped || '失敗');
+    if (!res.ok) throw new Error(r.error || r.skipped || '這次沒送成功，請稍後再試');
     box.className = 'msg ok';
-    box.textContent = (r.dryRun ? '[dryRun] ' : '已推播。') + '人格=' + (r.persona?.name || '') + '\\n\\n' + (r.text || '');
+    box.textContent = (r.dryRun ? '這是預覽，還沒發出。\\n\\n' : '已在' + groupLabel + '開聊。\\n\\n') + (r.text || '');
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 <\/script>`);
@@ -360,13 +416,13 @@ document.getElementById('proactive-go').onclick = async () => {
 
 function faqPage(faqItems) {
   const faqJson = JSON.stringify(faqItems || []).replace(/</g, "\\u003c");
-  return shell("協會知識庫 FAQ", "faq", `
+  return shell("常見問答", "faq", `
 <div class="card" id="faq-card">
-<p class="sub" style="margin:0 0 12px">抬槓前依關鍵字／問題命中注入標準答。最多 200 條。活動／地點為必知；可依課名適度行銷推測但須標明「細節以當場公告為準」。不知就說不知；禁止金額／個資；只准用 FAQ 與「允許參考網站」。</p>
+<p class="sub" style="margin:0 0 12px">把大家常問的問題寫在這裡。機器人回答時會優先用這些內容。最多 200 條。不知道的事就說不知道，不要寫金額或個資。</p>
 <script type="application/json" id="faq-init">${faqJson}</script>
 <div id="faq-list"></div>
-<button type="button" class="gray" id="faq-add">＋新增 FAQ</button>
-<button type="button" class="full" id="faq-save">儲存知識庫</button>
+<button type="button" class="gray" id="faq-add">＋新增一條</button>
+<button type="button" class="full" id="faq-save">儲存常見問答</button>
 <div id="faq-msg"></div>
 </div>
 <script>
@@ -376,12 +432,12 @@ function faqRow(item) {
   wrap.className = 'card';
   wrap.style.cssText = 'margin:10px 0;padding:12px;box-shadow:none;border:1px solid #e5e7e5';
   wrap.dataset.id = item.id || '';
-  wrap.innerHTML = '<label>問題</label><input data-k="question" maxlength="200" value="">'
-    + '<label>關鍵字 <span class="hint">逗號分隔</span></label><input data-k="keywords" maxlength="200" value="" placeholder="報名,入會">'
-    + '<label>標準答</label><textarea data-k="answer" rows="3" maxlength="2000" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px"></textarea>'
-    + '<label>類別</label><input data-k="category" maxlength="40" value="">'
-    + '<label style="margin-top:10px"><input type="checkbox" data-k="enabled"> 啟用</label>'
-    + '<button type="button" class="red" data-rm style="margin-top:8px">刪除此條</button>';
+  wrap.innerHTML = '<label>大家可能會問</label><input data-k="question" maxlength="200" value="">'
+    + '<label>搜尋用關鍵字 <span class="hint">用逗號分開，例如：報名,入會</span></label><input data-k="keywords" maxlength="200" value="" placeholder="報名,入會">'
+    + '<label>建議怎麼回答</label><textarea data-k="answer" rows="3" maxlength="2000" style="width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #ccc;border-radius:10px"></textarea>'
+    + '<label>分類</label><input data-k="category" maxlength="40" value="">'
+    + '<label style="margin-top:10px"><input type="checkbox" data-k="enabled"> 使用這條</label>'
+    + '<button type="button" class="red" data-rm style="margin-top:8px">刪除這條</button>';
   wrap.querySelector('[data-k=question]').value = item.question || '';
   wrap.querySelector('[data-k=keywords]').value = Array.isArray(item.keywords) ? item.keywords.join(',') : (item.keywords || '');
   wrap.querySelector('[data-k=answer]').value = item.answer || '';
@@ -412,7 +468,7 @@ document.getElementById('faq-save').onclick = async () => {
     });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '儲存失敗');
-    box.className = 'msg ok'; box.textContent = '已儲存知識庫（' + (r.items?.length || 0) + ' 條）。';
+    box.className = 'msg ok'; box.textContent = '已儲存常見問答（' + (r.items?.length || 0) + ' 條）。';
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 <\/script>`);
@@ -422,7 +478,7 @@ function referencesPage(cfg) {
   const refUrlText = esc((cfg.allowedReferenceUrls || []).join("\n"));
   return shell("允許參考網站", "references", `
 <div class="card" id="refurl-card">
-<p class="sub" style="margin:0 0 12px">與群組 groupId 白名單不同：這裡只管「能不能參考網頁」。政策：協會網站 <b>trainergroup.org</b>，以及<strong>協會講師名單中的講師個人網頁</strong>（供學員問專長）。講師個人頁請幹部在此<strong>逐一加入 https</strong>，不要自動爬未知網域。預設常含官網／Accupass／Google Forms；一行一個 https。</p>
+<p class="sub" style="margin:0 0 12px">這裡決定機器人回答時可以參考哪些網頁。請一行貼一個網址，而且要以 https:// 開頭。協會官網和講師公開頁可以加；不認識的網站不要加。全部空白＝不參考任何外部網頁。</p>
 <label for="allowedReferenceUrls">允許參考的網站</label>
 <textarea id="allowedReferenceUrls" class="plain" rows="8" placeholder="https://trainergroup.org/&#10;https://講師個人頁.example/">${refUrlText}</textarea>
 <button type="button" class="full" id="refurl-save">儲存允許參考網站</button>
@@ -446,17 +502,17 @@ document.getElementById('refurl-save').onclick = async () => {
 }
 
 function unknownPage(unknowns, birthday) {
-  const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(u.groupId)}` : ""}</small></div>
+  const unknownRows = unknowns.map((u) => `<li><div class="meta"><b>${esc(u.question || "")}</b><small>${esc(u.at || "")}${u.groupId ? `｜${esc(groupName(u.groupId))}` : ""}</small></div>
 <button class="red" type="button" data-unk="${esc(u.id)}">刪除</button></li>`).join("") || "<li>目前沒有（TTL 7 天）</li>";
   const b = birthday || {};
   const names = (b.names || BIRTHDAY_NAMES).join("、");
   return shell("未知問題／工具", "unknown", `
 <div class="card" id="birthday-card">
 <p class="sub" style="margin:0 0 8px"><b>一次性生日賀卡</b>（2026-12-08 08:30 台北 → 正式群）</p>
-<p class="sub">對象：${esc(names)}｜群組 <code>${esc(b.groupId || FORMAL_GROUP_ID)}</code></p>
-<p class="sub">狀態：enabled=${esc(String(b.enabled !== false))}｜killed=${esc(String(Boolean(b.killed)))}｜sent=${esc(String(Boolean(b.sent)))}${b.sentAt ? `｜sentAt=${esc(b.sentAt)}` : ""}${b.lastError ? `｜err=${esc(b.lastError)}` : ""}</p>
-<label><input type="checkbox" id="bday-killed" ${b.killed ? "checked" : ""}> 緊急取消（勾選＝Cron 不推播）</label>
-<label style="margin-top:8px"><input type="checkbox" id="bday-dry" ${b.dryRun ? "checked" : ""}> dryRun（只組訊息、不 push）</label>
+<p class="sub">對象：${esc(names)}｜正式群</p>
+<p class="sub">狀態：${b.killed ? "已取消" : b.sent ? "已送出" : "尚未送出"}${b.sentAt ? `｜${esc(b.sentAt)}` : ""}${b.lastError ? `｜${esc(b.lastError)}` : ""}</p>
+<label><input type="checkbox" id="bday-killed" ${b.killed ? "checked" : ""}> 緊急取消（勾選後不會自動送出）</label>
+<label style="margin-top:8px"><input type="checkbox" id="bday-dry" ${b.dryRun ? "checked" : ""}> 只預覽，先不要真的發出</label>
 <button type="button" class="full" id="bday-save">儲存生日開關</button>
 <button type="button" class="gray" id="bday-preview" style="margin-top:10px;width:100%">預覽（dry-run，不推正式群）</button>
 <div id="bday-msg"></div>
@@ -488,7 +544,7 @@ document.getElementById('bday-preview').onclick = async () => {
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || '預覽失敗');
     box.className = 'msg ok';
-    box.textContent = 'dry-run OK\\n圖：' + (r.imageUrl || '') + '\\n\\n' + (r.text || '');
+    box.textContent = '這是預覽，還沒發出。\\n\\n' + (r.text || '');
   } catch (err) { box.className = 'msg err'; box.textContent = err.message; }
 };
 
@@ -604,6 +660,13 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     return html(indexPage());
   }
 
+  if (path === "/admin/announce" && request.method === "GET") {
+    const gate = await requireModuleAccess(request, env, "announce", now.getTime());
+    if (!gate.ok) return html(loginPage("", path), 401);
+    const draft = await loadAnnounceDraft(env);
+    const jobs = await listAnnounceJobs(env);
+    return html(shell("發公告", "announce", announcePageBody(announceConsoleState(env, draft, jobs))));
+  }
   if (path === "/admin/checkin" && request.method === "GET") {
     const gate = await requireModuleAccess(request, env, "checkin", now.getTime());
     if (!gate.ok) return html(loginPage("", path), 401);
@@ -654,12 +717,66 @@ export async function handleAdmin(request, env, url, now = new Date()) {
         return json({ error: "設定圖文選單失敗，請稍後再試" }, 502);
       }
     }
-    if (!env.SESSIONS_KV) return json({ error: "尚未設定場次儲存空間（KV）" }, 503);
+    if (!env.SESSIONS_KV) return json({ error: "目前沒辦法存資料，請稍後再試" }, 503);
+    if (path === "/admin/api/announce/upload") {
+      try {
+        const form = await request.formData();
+        const image = form.get("image");
+        const preview = form.get("preview");
+        if (!image || typeof image.arrayBuffer !== "function") {
+          return json({ error: "請選擇一張圖卡" }, 400);
+        }
+        const original = await image.arrayBuffer();
+        const previewBuf = preview && typeof preview.arrayBuffer === "function"
+          ? await preview.arrayBuffer()
+          : null;
+        const draft = await storeAnnounceImages(env, { original, preview: previewBuf });
+        return json({ ok: true, draft: announceConsoleState(env, draft, []).draft });
+      } catch (e) {
+        if (e instanceof HttpError) return json({ error: e.message }, e.status);
+        console.error("上傳圖卡失敗", e.message);
+        return json({ error: "上傳失敗，請稍後再試" }, 502);
+      }
+    }
     let body;
     try {
       body = await request.json();
     } catch {
       return json({ error: "資料格式錯誤" }, 400);
+    }
+    if (path.startsWith("/admin/api/announce/")) {
+      try {
+        if (path === "/admin/api/announce/draft") {
+          const draft = await saveAnnounceCopy(env, body?.text);
+          return json({ ok: true, draft: announceConsoleState(env, draft, []).draft });
+        }
+        if (path === "/admin/api/announce/clear-image") {
+          const draft = await clearAnnounceImage(env);
+          return json({ ok: true, draft: announceConsoleState(env, draft, []).draft });
+        }
+        if (path === "/admin/api/announce/preview") {
+          return json(await previewAnnounce(env));
+        }
+        if (path === "/admin/api/announce/push-test") {
+          return json(await pushAnnounceTest(env, now));
+        }
+        if (path === "/admin/api/announce/push-formal") {
+          return json(await pushAnnounceFormal(env, { confirmFormal: Boolean(body?.confirmFormal) }, now));
+        }
+        if (path === "/admin/api/announce/schedule") {
+          const job = await scheduleAnnounce(env, body, now);
+          return json({ ok: true, job });
+        }
+        if (path === "/admin/api/announce/cancel") {
+          const job = await cancelAnnounceJob(env, String(body?.id || ""));
+          return json({ ok: true, job });
+        }
+        return json({ error: "找不到這個操作" }, 404);
+      } catch (e) {
+        if (e instanceof HttpError) return json({ error: e.message }, e.status);
+        console.error("公告操作失敗", e.message);
+        return json({ error: "這次沒完成，請稍後再試" }, 502);
+      }
     }
     if (path === "/admin/api/banter") {
       const prev = await loadBanterConfig(env);
@@ -671,11 +788,13 @@ export async function handleAdmin(request, env, url, now = new Date()) {
       if (Array.isArray(body.windows)) {
         const windows = body.windows.map(normalizeWindow).filter(Boolean);
         if (body.windows.length && !windows.length) {
-          return json({ error: "時段格式不對（需週幾＋開始＜結束）" }, 400);
+          return json({ error: "時段請選星期，而且結束時間要晚於開始時間" }, 400);
         }
         next.windows = windows;
       }
-      if (Array.isArray(body.allowGroupIds)) {
+      if (Array.isArray(body.allowGroupKeys)) {
+        next.allowGroupIds = allowIdsFromOperatorKeys(body.allowGroupKeys, prev.allowGroupIds).slice(0, 50);
+      } else if (Array.isArray(body.allowGroupIds)) {
         next.allowGroupIds = body.allowGroupIds
           .map((s) => String(s).trim())
           .filter(Boolean)
@@ -687,7 +806,7 @@ export async function handleAdmin(request, env, url, now = new Date()) {
       if ("forcePersonaId" in body) {
         const rawId = String(body.forcePersonaId || "").trim();
         if (rawId && !getPersonaById(rawId)) {
-          return json({ error: "未知的人格 id" }, 400);
+          return json({ error: "找不到這個聊天角色" }, 400);
         }
         next.forcePersonaId = rawId;
       }
@@ -696,27 +815,29 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     }
     if (path === "/admin/api/banter/faq") {
       const rawItems = Array.isArray(body.items) ? body.items : [];
-      if (rawItems.length > 200) return json({ error: "FAQ 最多 200 條" }, 400);
+      if (rawItems.length > 200) return json({ error: "常見問答最多 200 條" }, 400);
       const normalized = rawItems
         .map((x) => normalizeFaqItem(x, { id: x?.id }))
         .filter(Boolean);
       if (rawItems.length && !normalized.length) {
-        return json({ error: "每條需有標準答，且關鍵字或問題至少填一項" }, 400);
+        return json({ error: "每一條都要寫「建議怎麼回答」，而且問題或關鍵字至少填一項" }, 400);
       }
       const items = await saveFaqItems(env, normalized);
       return json({ ok: true, items });
     }
     if (path === "/admin/api/banter/proactive-open") {
       await ensurePolicyFaqItems(env);
-      const groupId = String(body?.groupId || "").trim();
+      const named = resolveGroupKey(body?.groupKey || body?.groupId);
+      const groupId = named?.id || String(body?.groupId || "").trim();
       const topicText = String(body?.topicText || "").trim();
       const dryRun = Boolean(body?.dryRun);
       const personaId = String(body?.personaId || "").trim();
+      if (!groupId) return json({ error: "請先選擇要開聊的群" }, 400);
       try {
         const result = await openProactiveBanter(env, { groupId, topicText, dryRun, personaId }, now);
         if (!result.ok) {
           return json(
-            { error: result.skipped || "主動開聊失敗", skipped: result.skipped, windows: result.windows || null },
+            { error: result.skipped || "這次沒辦法開聊，請稍後再試", skipped: result.skipped, windows: result.windows || null },
             400,
           );
         }
@@ -724,13 +845,14 @@ export async function handleAdmin(request, env, url, now = new Date()) {
           ok: true,
           dryRun: Boolean(result.dryRun),
           groupId: result.groupId,
+          groupName: named?.name || groupName(result.groupId),
           persona: result.persona,
           text: result.text,
           chatState: result.chatState,
         });
       } catch (e) {
         console.error("proactive-open 失敗", e.message);
-        return json({ error: e.message || "主動開聊失敗" }, 502);
+        return json({ error: "這次沒辦法開聊，請稍後再試" }, 502);
       }
     }
     if (path === "/admin/api/banter/unknown/delete") {

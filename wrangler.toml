@@ -22,8 +22,9 @@ binding = "SESSIONS_KV"
 id = "887a1461a7a847ffbec5b17b43f9903c"
 
 # 一次性生日：台北 2026-12-08 08:30 = UTC 00:30；程式內再閘年份／sent／kill
+# 公告排程：每 5 分鐘檢查到期工作（不改 12/27、12/30 ops）
 [triggers]
-crons = ["30 0 8 12 *"]
+crons = ["30 0 8 12 *", "*/5 * * * *"]
 
 # ---------- staging（獨立 worker + 建議獨立 KV）----------
 [env.staging]
@@ -31,7 +32,7 @@ name = "trainergroup-line-bot-staging"
 workers_dev = true
 
 [env.staging.triggers]
-crons = ["30 0 8 12 *"]
+crons = ["30 0 8 12 *", "*/5 * * * *"]
 
 [env.staging.vars]
 LIFF_ID = "2012811906-NKbXZJAt"
@@ -53,7 +54,7 @@ name = "trainergroup-line-bot"
 workers_dev = true
 
 [env.production.triggers]
-crons = ["30 0 8 12 *"]
+crons = ["30 0 8 12 *", "*/5 * * * *"]
 
 [env.production.vars]
 LIFF_ID = "2012811906-NKbXZJAt"
