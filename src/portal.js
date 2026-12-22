@@ -34,7 +34,7 @@ h1{font-size:28px;margin:0 0 8px;letter-spacing:.02em}
 <div class="blocks">
 <section class="block line" aria-labelledby="line-title">
 <h2 id="line-title">LINE Bot 管理</h2>
-<p>簽到／活動、群組抬槓、FAQ、圖文選單等 LINE 相關管理。使用管理密碼登入。</p>
+<p>發公告、群組聊天開關、常見問答、簽到等。使用管理密碼登入。</p>
 <a href="/admin">進入 LINE 管理區</a>
 </section>
 <section class="block acct" aria-labelledby="acct-title">

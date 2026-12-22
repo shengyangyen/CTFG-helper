@@ -6,6 +6,7 @@ describe("admin modules registry", () => {
   it("exposes independent subpage paths", () => {
     const paths = ADMIN_MODULES.map((m) => m.path);
     assert.deepEqual(paths, [
+      "/admin/announce",
       "/admin/checkin",
       "/admin/banter",
       "/admin/faq",

@@ -1,5 +1,6 @@
 import { handleAccounting } from "./accounting.js";
 import { handleAdmin } from "./admin.js";
+import { ANNOUNCE_ASSET_PATH_RE, runDueAnnouncements, serveAnnounceAsset } from "./announce.js";
 import {
   BIRTHDAY_ASSET_PATH,
   runBirthdayOneshot,
@@ -39,8 +40,15 @@ function json(obj, status = 200, extra = {}) {
 
 export default {
   async scheduled(event, env, ctx) {
-    // Cron：30 0 8 12 *（UTC）＝台北 12/8 08:30；邏輯內再閘日期／sent／kill
-    const work = runBirthdayOneshot(env, { force: false, dryRun: false });
+    // 生日：30 0 8 12 *（UTC）＝台北 12/8 08:30；邏輯內再閘日期／sent／kill
+    // 公告排程：每 5 分鐘檢查到期工作；不碰 12/27、12/30 既有 ops 路徑
+    const work = Promise.all([
+      runBirthdayOneshot(env, { force: false, dryRun: false }),
+      runDueAnnouncements(env).catch((e) => {
+        console.error("公告排程失敗", e.message);
+        return { ok: false, error: e.message };
+      }),
+    ]);
     if (ctx?.waitUntil) ctx.waitUntil(work);
     else await work;
   },
@@ -135,6 +143,11 @@ export default {
       if (url.pathname === STORY_CLUB_1230_PUSH_PATH && request.method === "POST") {
         const result = await handleStoryClub1230Push(request, env);
         return json(result.body, result.status);
+      }
+      if (request.method === "GET" && ANNOUNCE_ASSET_PATH_RE.test(url.pathname)) {
+        const res = await serveAnnounceAsset(env, url.pathname);
+        if (res) return res;
+        return new Response("announce asset not found", { status: 404 });
       }
       if (url.pathname === "/health") return new Response("ok");
       if ((url.pathname === "/" || url.pathname === "") && request.method === "GET") {
