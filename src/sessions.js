@@ -45,6 +45,17 @@ export const SESSIONS = [
     "speaker": "徐鳳美"
   },
   {
+    "id": "2026-1230",
+    "name": "《故事課之王》線上讀書會",
+    "date": "2026-12-30",
+    "time": "19:30–21:00",
+    "speaker": "楊嚴昇",
+    "venue": "Zoom 線上",
+    "url": "https://www.accupass.com/event/2612140217067491576120",
+    "type": "課程",
+    "posterUrl": "https://trainergroup-line-bot.trainergroup.workers.dev/assets/1230-story-club-card-preview.jpg"
+  },
+  {
     "id": "2027-01",
     "seq": "01",
     "name": "一月例會",
