@@ -76,8 +76,9 @@ export function upcomingSessions(list, now = new Date(), limit = 3) {
   return mergeEventSessions(list.filter((s) => s.date >= today && isPublicSession(s)).sort(byDate)).slice(0, limit);
 }
 export function monthCalendarSessions(list, now = new Date()) {
-  const ym = taipeiDate(now).slice(0, 7);
-  return mergeEventSessions(list.filter((s) => s.date.startsWith(ym) && isPublicSession(s)).sort(byDate));
+  const today = taipeiDate(now);
+  const ym = today.slice(0, 7);
+  return mergeEventSessions(list.filter((s) => s.date.startsWith(ym) && s.date >= today && isPublicSession(s)).sort(byDate));
 }
 export function coursesWithinDays(list, now = new Date(), days = 14) {
   const today = taipeiDate(now);
