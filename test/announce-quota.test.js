@@ -172,6 +172,7 @@ describe("announce quota gate", () => {
       assert.match(html, /同一次送出就算同時帶圖卡和文字，也只按人數算一次/);
       assert.equal(html.includes("groupId"), false);
       assert.match(html, /id="push-test"/);
+      assert.equal(html.includes('id="push-test" disabled'), false);
       assert.match(html, /id="push-formal" disabled/);
       assert.equal(html.includes(FORMAL_GROUP_ID), false);
     } finally {
@@ -180,6 +181,8 @@ describe("announce quota gate", () => {
   });
 
   it("keeps read-only quota routes in worker source", () => {
+    const admin = readFileSync(join(ROOT, "src/admin.js"), "utf8");
+    assert.match(admin, /button:disabled[^{]*\{background:#cfd4d1/);
     const worker = readFileSync(join(ROOT, "src/worker.js"), "utf8");
     assert.match(worker, /LINE_QUOTA_PATH/);
     assert.match(worker, /LINE_GROUP_MEMBERS_PATH/);

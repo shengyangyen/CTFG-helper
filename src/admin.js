@@ -204,7 +204,7 @@ textarea.plain{width:100%;box-sizing:border-box;font:inherit;padding:12px;border
 .quota-stat b{display:block;font-size:22px;margin-top:4px}
 .quota-stat span{color:#666;font-size:13px}
 .quota-block{background:#fdecec;color:#a11;border-radius:10px;padding:10px 12px;margin:8px 0}
-button:disabled{opacity:.45;cursor:not-allowed}
+button:disabled,button.full:disabled{background:#cfd4d1;color:#5c6560;opacity:1;cursor:not-allowed}
 </style></head><body><main>${body}</main></body></html>`;
 }
 
