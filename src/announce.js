@@ -3,6 +3,7 @@
  * 不生圖、不改抬槓純文字路徑、不改 /assets/1227-*、/assets/1230-*、/ops/1227-card-push、/ops/1230-card-push。
  */
 
+import { assertAnnounceQuota, loadAnnounceQuotaBoard } from "./announce-quota.js";
 import { HttpError, pushMessage } from "./line.js";
 import { FORMAL_GROUP_ID, TEST_GROUP_ID, groupByKey, resolveGroupKey } from "./operator-groups.js";
 
@@ -313,6 +314,7 @@ export async function previewAnnounce(env) {
 
 async function pushDraftToGroup(env, draft, group, now) {
   validateAnnounceContent(draft);
+  const quota = await assertAnnounceQuota(env, group);
   const messages = buildAnnounceMessages(env, draft);
   const line = await pushMessage(env, group.id, messages);
   return {
@@ -323,6 +325,8 @@ async function pushDraftToGroup(env, draft, group, now) {
     order: draft.imageId ? "image_then_text" : "text_only",
     messageCount: messages.length,
     pushCalls: 1,
+    estimatedCost: quota.estimatedCost,
+    memberCount: quota.memberCount,
     sentAt: now.toISOString(),
     sentMessages: line?.sentMessages || [],
   };
@@ -367,6 +371,7 @@ export async function scheduleAnnounce(env, body, now = new Date()) {
     }
     requireTestBeforeFormal(draft, group);
   }
+  await assertAnnounceQuota(env, group);
   const jobs = await listAnnounceJobs(env, 100);
   const pending = jobs.filter((j) => j.status === "scheduled").length;
   if (pending >= ANNOUNCE_JOB_LIMIT) {
@@ -428,6 +433,7 @@ export async function runDueAnnouncements(env, now = new Date()) {
       if (group.key === "formal" && !job.confirmFormal) {
         throw new HttpError(400, "正式群排程缺少確認");
       }
+      await assertAnnounceQuota(env, group);
       const messages = buildAnnounceMessages(env, draft);
       await pushMessage(env, group.id, messages);
       const sent = {
@@ -469,12 +475,13 @@ export function publicDraft(env, draft) {
   };
 }
 
-export function announceConsoleState(env, draft, jobs) {
+export function announceConsoleState(env, draft, jobs, quota = null) {
   return {
     groups: [
       { key: "test", name: "測試群", hint: "先在這裡試發，確認沒問題再發正式群" },
       { key: "formal", name: "正式群", hint: "協會正式 LINE 群，發出後大家都會看到" },
     ],
+    quota,
     draft: publicDraft(env, draft),
     jobs: (jobs || []).map((j) => ({
       id: j.id,
@@ -501,4 +508,4 @@ function jobStatusLabel(status) {
   return "處理中";
 }
 
-export { FORMAL_GROUP_ID, TEST_GROUP_ID };
+export { FORMAL_GROUP_ID, TEST_GROUP_ID, loadAnnounceQuotaBoard };

@@ -1,6 +1,8 @@
 import { handleAccounting } from "./accounting.js";
 import { handleAdmin } from "./admin.js";
 import { ANNOUNCE_ASSET_PATH_RE, runDueAnnouncements, serveAnnounceAsset } from "./announce.js";
+import { LINE_GROUP_MEMBERS_PATH, handleLineGroupMembersCount } from "./line-group-members.js";
+import { LINE_QUOTA_PATH, handleLineQuota } from "./line-quota.js";
 import {
   BIRTHDAY_ASSET_PATH,
   runBirthdayOneshot,
@@ -142,6 +144,14 @@ export default {
       }
       if (url.pathname === STORY_CLUB_1230_PUSH_PATH && request.method === "POST") {
         const result = await handleStoryClub1230Push(request, env);
+        return json(result.body, result.status);
+      }
+      if (url.pathname === LINE_QUOTA_PATH && request.method === "GET") {
+        const result = await handleLineQuota(request, env);
+        return json(result.body, result.status);
+      }
+      if (url.pathname === LINE_GROUP_MEMBERS_PATH && request.method === "GET") {
+        const result = await handleLineGroupMembersCount(request, env);
         return json(result.body, result.status);
       }
       if (request.method === "GET" && ANNOUNCE_ASSET_PATH_RE.test(url.pathname)) {

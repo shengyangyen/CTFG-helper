@@ -4,9 +4,40 @@
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+function numOrDash(v) {
+  return Number.isInteger(v) ? String(v) : "讀不到";
+}
+
+function quotaCardHtml(quota) {
+  const q = quota || {};
+  const remainingLabel = q.unlimited ? "不限" : numOrDash(q.remaining);
+  const test = q.test || {};
+  const formal = q.formal || {};
+  const blocks = [...new Set([test.blockReason, formal.blockReason].filter(Boolean))];
+  const blockHtml = blocks.length
+    ? blocks.map((t) => `<p class="quota-block">${esc(t)}</p>`).join("")
+    : `<p class="sub">額度和人數都讀到了，而且這次扣額沒有超過剩餘額度。</p>`;
+  return `<div class="card" id="quota-card" style="margin-top:16px">
+<h2 style="margin-top:0">發送前先看額度</h2>
+<p class="sub">${esc(q.algorithm || "發送前會先核對本月剩餘額度和目標群人數。")}</p>
+<div class="quota-grid">
+<div class="quota-stat"><span>本月 LINE 剩餘額度</span><b>${esc(remainingLabel)}</b></div>
+<div class="quota-stat"><span>測試群人數</span><b>${esc(numOrDash(test.memberCount))}</b></div>
+<div class="quota-stat"><span>正式群人數</span><b>${esc(numOrDash(formal.memberCount))}</b></div>
+<div class="quota-stat"><span>這次測試群預估扣額</span><b>${esc(numOrDash(test.estimatedCost))}</b></div>
+<div class="quota-stat"><span>這次正式群預估扣額</span><b>${esc(numOrDash(formal.estimatedCost))}</b></div>
+</div>
+${blockHtml}
+<button type="button" class="gray" id="quota-refresh" style="width:100%">重新整理額度與人數</button>
+</div>`;
+}
+
 export function announcePageBody(state) {
   const draft = state?.draft || {};
   const jobs = Array.isArray(state?.jobs) ? state.jobs : [];
+  const quota = state?.quota || {};
+  const testCanSend = quota.test?.canSend === true;
+  const formalCanSend = quota.formal?.canSend === true;
   const jobRows = jobs.map((j) => {
     const cancel = j.status === "scheduled"
       ? `<button class="red" type="button" data-cancel="${esc(j.id)}">取消</button>`
@@ -27,10 +58,13 @@ export function announcePageBody(state) {
 <li>寫公告文字</li>
 <li>上傳已做好的圖卡</li>
 <li>預覽畫面</li>
+<li>看本月剩餘額度、群組人數、這次預估扣額</li>
 <li>先推到測試群</li>
 <li>確認後再推正式群，或排時間自動送出</li>
 </ol>
 </div>
+
+${quotaCardHtml(quota)}
 
 <div class="card" style="margin-top:16px">
 <label for="announce-text">公告文字</label>
@@ -59,16 +93,16 @@ ${imageBlock}
 <h2 style="margin-top:0">先推測試群</h2>
 <p class="sub">測試群名稱固定，不必填代碼。建議每次正式發送前都先走這一步。</p>
 <p class="sub">${draft.testedCurrent ? `這則內容已在 ${esc(draft.testSentTaipei)} 推過測試群。` : "這則內容還沒推過測試群。"}</p>
-<button type="button" class="full" id="push-test">推到測試群</button>
-<div id="test-msg"></div>
+<button type="button" class="full" id="push-test"${testCanSend ? "" : " disabled"}>推到測試群</button>
+<div id="test-msg">${testCanSend ? "" : `<div class="msg err">${esc(quota.test?.blockReason || "現在還不能推測試群。")}</div>`}</div>
 </div>
 
 <div class="card" style="margin-top:16px">
 <h2 style="margin-top:0">再推正式群</h2>
 <p class="sub">正式群發出後，協會群裡的人都會看到。必須先成功推過同一則測試，並勾選確認。</p>
 <label><input type="checkbox" id="confirm-formal"> 我確認要發到正式群</label>
-<button type="button" class="full" id="push-formal">推到正式群</button>
-<div id="formal-msg"></div>
+<button type="button" class="full" id="push-formal"${formalCanSend ? "" : " disabled"}>推到正式群</button>
+<div id="formal-msg">${formalCanSend ? "" : `<div class="msg err">${esc(quota.formal?.blockReason || "現在還不能推正式群。")}</div>`}</div>
 </div>
 
 <div class="card" style="margin-top:16px">
@@ -83,7 +117,7 @@ ${imageBlock}
 <input id="sched-at" type="datetime-local">
 <label id="sched-confirm-wrap" hidden><input type="checkbox" id="sched-confirm"> 我確認這筆排程要發到正式群</label>
 <button type="button" class="full" id="sched-save">加入排程</button>
-<div id="sched-msg"></div>
+<div id="sched-msg">${(!testCanSend && !formalCanSend) ? `<div class="msg err">${esc(quota.test?.blockReason || quota.formal?.blockReason || "現在還不能排程。")}</div>` : ""}</div>
 <h2>目前排程</h2>
 <ul class="list" id="job-list">${jobRows}</ul>
 </div>
@@ -175,7 +209,13 @@ document.getElementById('preview-btn').onclick = async () => {
   } catch (err) { show('preview-msg', false, err.message); }
 };
 
+document.getElementById('quota-refresh').onclick = () => location.reload();
+
 document.getElementById('push-test').onclick = async () => {
+  if (document.getElementById('push-test').disabled) {
+    show('test-msg', false, ${JSON.stringify("現在還不能推測試群。")});
+    return;
+  }
   if (!confirm('確定要把目前內容推到「測試群」？')) return;
   try {
     await postJson('/admin/api/announce/draft', { text: document.getElementById('announce-text').value });
@@ -186,6 +226,10 @@ document.getElementById('push-test').onclick = async () => {
 };
 
 document.getElementById('push-formal').onclick = async () => {
+  if (document.getElementById('push-formal').disabled) {
+    show('formal-msg', false, ${JSON.stringify("現在還不能推正式群。")});
+    return;
+  }
   const confirmFormal = document.getElementById('confirm-formal').checked;
   if (!confirmFormal) { show('formal-msg', false, '要推正式群，請先勾選「我確認要發到正式群」'); return; }
   if (!confirm('最後確認：現在要發到「正式群」？發出後無法收回。')) return;
@@ -196,9 +240,27 @@ document.getElementById('push-formal').onclick = async () => {
   } catch (err) { show('formal-msg', false, err.message); }
 };
 
+const quotaGate = ${JSON.stringify({
+    testCanSend,
+    formalCanSend,
+    testReason: quota.test?.blockReason || "現在還不能排到測試群。",
+    formalReason: quota.formal?.blockReason || "現在還不能排到正式群。",
+  })};
+
 const syncSchedConfirm = () => {
   const formal = document.querySelector('input[name="sched-group"]:checked')?.value === 'formal';
   document.getElementById('sched-confirm-wrap').hidden = !formal;
+  const canSend = formal ? quotaGate.formalCanSend : quotaGate.testCanSend;
+  document.getElementById('sched-save').disabled = !canSend;
+  const box = document.getElementById('sched-msg');
+  if (!canSend) {
+    box.className = 'msg err';
+    box.textContent = formal ? quotaGate.formalReason : quotaGate.testReason;
+  } else if (box.dataset.quota === '1' || box.className.includes('err')) {
+    box.className = '';
+    box.textContent = '';
+  }
+  box.dataset.quota = canSend ? '0' : '1';
 };
 document.querySelectorAll('input[name="sched-group"]').forEach((el) => el.addEventListener('change', syncSchedConfirm));
 syncSchedConfirm();
@@ -207,6 +269,11 @@ document.getElementById('sched-save').onclick = async () => {
   const groupKey = document.querySelector('input[name="sched-group"]:checked')?.value || 'test';
   const sendAtTaipei = document.getElementById('sched-at').value;
   const confirmFormal = document.getElementById('sched-confirm').checked;
+  const canSend = groupKey === 'formal' ? quotaGate.formalCanSend : quotaGate.testCanSend;
+  if (!canSend) {
+    show('sched-msg', false, groupKey === 'formal' ? quotaGate.formalReason : quotaGate.testReason);
+    return;
+  }
   try {
     await postJson('/admin/api/announce/draft', { text: document.getElementById('announce-text').value });
     await postJson('/admin/api/announce/schedule', { groupKey, sendAtTaipei, confirmFormal });

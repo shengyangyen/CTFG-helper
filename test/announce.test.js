@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mock } from "node:test";
 import {
   ANNOUNCE_ASSET_PATH_RE,
   buildAnnounceMessages,
@@ -148,17 +149,38 @@ describe("announce console", () => {
   });
 
   it("blocks formal schedule until tested and confirmed", async () => {
-    const env = { ...ENV_BASE, SESSIONS_KV: memoryKv() };
+    const env = {
+      ...ENV_BASE,
+      SESSIONS_KV: memoryKv(),
+      LINE_CHANNEL_ACCESS_TOKEN: "channel-token",
+    };
     await saveAnnounceCopy(env, "排程測試");
     const future = "2099-01-01T19:00";
     await assert.rejects(
       () => scheduleAnnounce(env, { groupKey: "formal", sendAtTaipei: future, confirmFormal: true }),
       /請先把同一則內容推到測試群/,
     );
-    const job = await scheduleAnnounce(env, { groupKey: "test", sendAtTaipei: future });
-    assert.equal(job.groupName, "測試群");
-    assert.equal(job.status, "scheduled");
-    assert.equal(job.sendAt, "2099-01-01T11:00:00.000Z");
+    const fetchMock = mock.method(globalThis, "fetch", async (url) => {
+      const href = String(url);
+      if (href.endsWith("/v2/bot/message/quota")) {
+        return new Response(JSON.stringify({ type: "limited", value: 200 }), { status: 200 });
+      }
+      if (href.endsWith("/v2/bot/message/quota/consumption")) {
+        return new Response(JSON.stringify({ totalUsage: 10 }), { status: 200 });
+      }
+      if (href.includes("/members/count")) {
+        return new Response(JSON.stringify({ count: href.includes(TEST_GROUP_ID) ? 5 : 50 }), { status: 200 });
+      }
+      return new Response("no", { status: 404 });
+    });
+    try {
+      const job = await scheduleAnnounce(env, { groupKey: "test", sendAtTaipei: future });
+      assert.equal(job.groupName, "測試群");
+      assert.equal(job.status, "scheduled");
+      assert.equal(job.sendAt, "2099-01-01T11:00:00.000Z");
+    } finally {
+      fetchMock.mock.restore();
+    }
   });
 
   it("does not rename or drop 12/27 and 12/30 routes", () => {

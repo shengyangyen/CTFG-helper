@@ -34,6 +34,7 @@ import {
   clearAnnounceImage,
   listAnnounceJobs,
   loadAnnounceDraft,
+  loadAnnounceQuotaBoard,
   previewAnnounce,
   pushAnnounceFormal,
   pushAnnounceTest,
@@ -198,6 +199,12 @@ textarea.plain{width:100%;box-sizing:border-box;font:inherit;padding:12px;border
 .choice-row{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 4px}
 .choice{display:flex;align-items:center;gap:8px;font-weight:700;background:#f6f7f5;border-radius:10px;padding:10px 12px}
 .choice input{width:auto}
+.quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.quota-stat{background:#f6f7f5;border-radius:12px;padding:12px}
+.quota-stat b{display:block;font-size:22px;margin-top:4px}
+.quota-stat span{color:#666;font-size:13px}
+.quota-block{background:#fdecec;color:#a11;border-radius:10px;padding:10px 12px;margin:8px 0}
+button:disabled{opacity:.45;cursor:not-allowed}
 </style></head><body><main>${body}</main></body></html>`;
 }
 
@@ -665,7 +672,8 @@ export async function handleAdmin(request, env, url, now = new Date()) {
     if (!gate.ok) return html(loginPage("", path), 401);
     const draft = await loadAnnounceDraft(env);
     const jobs = await listAnnounceJobs(env);
-    return html(shell("發公告", "announce", announcePageBody(announceConsoleState(env, draft, jobs))));
+    const quota = await loadAnnounceQuotaBoard(env);
+    return html(shell("發公告", "announce", announcePageBody(announceConsoleState(env, draft, jobs, quota))));
   }
   if (path === "/admin/checkin" && request.method === "GET") {
     const gate = await requireModuleAccess(request, env, "checkin", now.getTime());
@@ -756,6 +764,9 @@ export async function handleAdmin(request, env, url, now = new Date()) {
         }
         if (path === "/admin/api/announce/preview") {
           return json(await previewAnnounce(env));
+        }
+        if (path === "/admin/api/announce/quota") {
+          return json({ ok: true, quota: await loadAnnounceQuotaBoard(env) });
         }
         if (path === "/admin/api/announce/push-test") {
           return json(await pushAnnounceTest(env, now));
