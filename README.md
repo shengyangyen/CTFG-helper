@@ -40,10 +40,14 @@ Staging URL 預期：`https://trainergroup-line-bot-staging.trainergroup.workers
 
 ## Admin 開關
 
-`/admin` 登入後「群組抬槓客服」：
+`/admin` 登入後管理目錄：
 
-- 一鍵關閉、多段時段、白名單 groupId
+- `/admin/announce` 發公告：寫文字、上傳既有圖卡、預覽、先推測試群、確認後推正式群、台北時間排程
+- `/admin/banter` 群組聊天：暫停開關、用名稱勾選測試群／正式群、聊天時段
+- `/admin/faq` 常見問答表單
 - 本月用量／未知問題列表（7 天）
+
+12/27、12/30 既有圖卡與 ops 推播路徑維持不變：`/assets/1227-*`、`/assets/1230-*`、`/ops/1227-card-push`、`/ops/1230-card-push`。
 
 ## 系統入口（兩個獨立區塊）
 
